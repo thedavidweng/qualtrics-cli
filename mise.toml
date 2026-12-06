@@ -17,7 +17,15 @@ run = "go test ./..."
 
 [tasks.test-live]
 description = "Run live endpoint checks against the real Qualtrics API (requires a token with API access)"
-run = "go test -v -run TestLiveEndpointAvailability ./internal/qualtrics/"
+run = '''
+test_pattern='^TestLiveEndpointAvailability$'
+tests=$(go test -list "$test_pattern" ./internal/qualtrics/) || exit
+if ! printf '%s\n' "$tests" | grep -qx 'TestLiveEndpointAvailability'; then
+  echo "live Qualtrics endpoint test is not implemented; use mise run check for offline verification" >&2
+  exit 1
+fi
+go test -count=1 -v -run "$test_pattern" ./internal/qualtrics/
+'''
 
 [tasks.drift]
 description = "Static checks: endpoint catalog vs command tree"
@@ -37,9 +45,8 @@ zizmor --no-online-audits .github/workflows
 
 [tasks.conventions]
 run = '''
-for f in CLAUDE.md .cursorrules .windsurfrules .clinerules GEMINI.md CONTEXT.md; do
-  if [ -e "$f" ]; then echo "forbidden agent or legacy file: $f (use AGENTS.md / GLOSSARY.md)"; exit 1; fi
-done
+bash scripts/check-agent-entrypoint.sh . || exit
+bash scripts/test-agent-entrypoint.sh || exit
 files=$(find cmd internal -name '*.go' ! -name '*_test.go' 2>/dev/null)
 if [ -n "$files" ]; then
   total=$(cat $files | grep -cv '^[[:space:]]*$' || true)
