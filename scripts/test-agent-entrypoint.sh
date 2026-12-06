@@ -6,7 +6,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 git -C "$tmp" init -q
 printf '# Agent instructions\n' > "$tmp/AGENTS.md"
-git -C "$tmp" add AGENTS.md
 
 pass() {
   bash "$check" "$tmp"
@@ -19,6 +18,8 @@ fail() {
   grep -Fq -- "$1" "$tmp/result"
 }
 
+fail 'regular root AGENTS.md'
+git -C "$tmp" add AGENTS.md
 pass
 for path in docs/AGENTS.md .cursor/rules/deep/example.mdc docs/.clinerules/rules.md CONTEXT.md; do
   mkdir -p -- "$tmp/$(dirname -- "$path")"
