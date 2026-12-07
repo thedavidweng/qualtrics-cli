@@ -21,6 +21,101 @@ var (
 	reBlock            = regexp.MustCompile(`^#\s+`)
 )
 
+func hasPrefixFold(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := s[i]
+		p := prefix[i]
+		if c != p {
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if p >= 'A' && p <= 'Z' {
+				p += 'a' - 'A'
+			}
+			if c != p {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func parseCommaList(raw string) []string {
+	var out []string
+	for p := range strings.SplitSeq(raw, ",") {
+		ps := strings.TrimSpace(p)
+		if ps != "" {
+			out = append(out, ps)
+		}
+	}
+	return out
+}
+
+func setScaleTranslation(q *QuestionSpec, langCode string, list []string) {
+	if q.ScaleTranslations == nil {
+		q.ScaleTranslations = make(map[string][]string)
+	}
+	q.ScaleTranslations[langCode] = list
+}
+
+func setTextTranslation(q *QuestionSpec, langCode, text string) {
+	if q.TextTranslations == nil {
+		q.TextTranslations = make(map[string]string)
+	}
+	q.TextTranslations[langCode] = text
+}
+
+func setChoiceTranslation(q *QuestionSpec, langCode string, index int, text string) {
+	if q.ChoiceTranslations == nil {
+		q.ChoiceTranslations = make(map[string]map[int]string)
+	}
+	if q.ChoiceTranslations[langCode] == nil {
+		q.ChoiceTranslations[langCode] = make(map[int]string)
+	}
+	q.ChoiceTranslations[langCode][index] = text
+}
+
+func setRowTranslation(q *QuestionSpec, langCode string, index int, text string) {
+	if q.RowTranslations == nil {
+		q.RowTranslations = make(map[string]map[int]string)
+	}
+	if q.RowTranslations[langCode] == nil {
+		q.RowTranslations[langCode] = make(map[int]string)
+	}
+	q.RowTranslations[langCode][index] = text
+}
+
+func setVariableName(q *QuestionSpec, index int, name string) {
+	if q.VariableNames == nil {
+		q.VariableNames = make(map[int]string)
+	}
+	q.VariableNames[index] = name
+}
+
+func setRecodeValue(q *QuestionSpec, index int, recode string) {
+	if q.RecodeValues == nil {
+		q.RecodeValues = make(map[int]string)
+	}
+	q.RecodeValues[index] = recode
+}
+
+func setTextEntryChoice(q *QuestionSpec, index int) {
+	if q.TextEntryChoices == nil {
+		q.TextEntryChoices = make(map[int]bool)
+	}
+	q.TextEntryChoices[index] = true
+}
+
+func setExclusiveChoice(q *QuestionSpec, index int) {
+	if q.ExclusiveChoices == nil {
+		q.ExclusiveChoices = make(map[int]bool)
+	}
+	q.ExclusiveChoices[index] = true
+}
+
 type itemKind int
 
 const (
@@ -69,28 +164,18 @@ func parseSkipRule(line string) *SkipRule {
 
 func newEmptyQuestion(text, qtype string, required bool) *QuestionSpec {
 	return &QuestionSpec{
-		Text:               text,
-		Type:               strings.ToLower(qtype),
-		Required:           required,
-		Choices:            []string{},
-		Rows:               []string{},
-		Scale:              []string{},
-		BodyLines:          []string{},
-		SkipLogic:          []*SkipRule{},
-		RecodeValues:       make(map[int]string),
-		VariableNames:      make(map[int]string),
-		TextEntryChoices:   make(map[int]bool),
-		ExclusiveChoices:   make(map[int]bool),
-		TextTranslations:   make(map[string]string),
-		ChoiceTranslations: make(map[string]map[int]string),
-		RowTranslations:    make(map[string]map[int]string),
-		ScaleTranslations:  make(map[string][]string),
+		Text:     text,
+		Type:     strings.ToLower(qtype),
+		Required: required,
 	}
 }
 
 func ParseSurvey(text string) (*SurveySpec, error) {
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	idx := 0
+	lines := make([]string, 0, strings.Count(text, "\n")+1)
+	for l := range strings.SplitSeq(text, "\n") {
+		lines = append(lines, strings.TrimSuffix(l, "\r"))
+	}
 
 	meta := make(map[string]any)
 	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
@@ -122,11 +207,8 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 	if rawLangs, ok := meta["languages"]; ok {
 		switch v := rawLangs.(type) {
 		case string:
-			for part := range strings.SplitSeq(v, ",") {
-				p := strings.TrimSpace(part)
-				if p != "" {
-					extraLangs = append(extraLangs, strings.ToUpper(p))
-				}
+			for _, p := range parseCommaList(v) {
+				extraLangs = append(extraLangs, strings.ToUpper(p))
 			}
 		case []any:
 			for _, item := range v {
@@ -192,7 +274,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "branch-if:") {
+		if hasPrefixFold(stripped, "branch-if:") {
 			cond := parseLogicCondition(stripped)
 			if cond != nil && currentBlock != nil && currentQuestion == nil {
 				currentBlock.BranchLogic = cond
@@ -200,7 +282,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "loop-from:") {
+		if hasPrefixFold(stripped, "loop-from:") {
 			m := reLoopFrom.FindStringSubmatch(stripped)
 			if len(m) >= 2 && currentBlock != nil && currentQuestion == nil {
 				raw := m[1]
@@ -212,7 +294,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "carry-from:") {
+		if hasPrefixFold(stripped, "carry-from:") {
 			m := reLoopFrom.FindStringSubmatch(stripped)
 			if len(m) >= 2 && currentQuestion != nil {
 				raw := m[1]
@@ -224,7 +306,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "show-if:") {
+		if hasPrefixFold(stripped, "show-if:") {
 			cond := parseLogicCondition(stripped)
 			if cond != nil {
 				if currentQuestion != nil {
@@ -236,7 +318,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "skip-if:") {
+		if hasPrefixFold(stripped, "skip-if:") {
 			rule := parseSkipRule(stripped)
 			if rule != nil && currentQuestion != nil {
 				currentQuestion.SkipLogic = append(currentQuestion.SkipLogic, rule)
@@ -268,7 +350,7 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			continue
 		}
 
-		if strings.HasPrefix(strings.ToLower(stripped), "scale:") {
+		if hasPrefixFold(stripped, "scale:") {
 			raw := strings.TrimSpace(stripped[6:])
 			parts := strings.Split(raw, ",")
 			var scale []string
@@ -299,37 +381,17 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 			isScale := mLang[2] != ""
 			tText := strings.TrimSpace(mLang[3])
 			if isScale {
-				var list []string
-				for p := range strings.SplitSeq(tText, ",") {
-					ps := strings.TrimSpace(p)
-					if ps != "" {
-						list = append(list, ps)
-					}
-				}
-				currentQuestion.ScaleTranslations[langCode] = list
+				setScaleTranslation(currentQuestion, langCode, parseCommaList(tText))
 			} else {
 				switch lastItem.kind {
 				case kindQuestionText:
-					currentQuestion.TextTranslations[langCode] = tText
+					setTextTranslation(currentQuestion, langCode, tText)
 				case kindScale:
-					var list []string
-					for p := range strings.SplitSeq(tText, ",") {
-						ps := strings.TrimSpace(p)
-						if ps != "" {
-							list = append(list, ps)
-						}
-					}
-					currentQuestion.ScaleTranslations[langCode] = list
+					setScaleTranslation(currentQuestion, langCode, parseCommaList(tText))
 				case kindChoice:
-					if currentQuestion.ChoiceTranslations[langCode] == nil {
-						currentQuestion.ChoiceTranslations[langCode] = make(map[int]string)
-					}
-					currentQuestion.ChoiceTranslations[langCode][lastItem.index] = tText
+					setChoiceTranslation(currentQuestion, langCode, lastItem.index, tText)
 				case kindRow:
-					if currentQuestion.RowTranslations[langCode] == nil {
-						currentQuestion.RowTranslations[langCode] = make(map[int]string)
-					}
-					currentQuestion.RowTranslations[langCode][lastItem.index] = tText
+					setRowTranslation(currentQuestion, langCode, lastItem.index, tText)
 				}
 			}
 			continue
@@ -337,22 +399,25 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 
 		if strings.HasPrefix(stripped, "- ") {
 			val := strings.TrimSpace(stripped[2:])
-			hasTextEntry := reTextEntry.MatchString(val)
-			if hasTextEntry {
-				val = strings.TrimSpace(reTextEntry.ReplaceAllString(val, ""))
-			}
-			exclusive := reExclusive.MatchString(val)
-			if exclusive {
-				val = strings.TrimSpace(reExclusive.ReplaceAllString(val, ""))
-			}
 			var varname string
 			var recode string
-			ann := reChoiceAnnotation.FindStringSubmatch(val)
-			if len(ann) >= 3 {
-				val = strings.TrimSpace(ann[1])
-				varname = ann[2]
-				if len(ann) > 3 {
-					recode = ann[3]
+			var hasTextEntry, exclusive bool
+			if strings.Contains(val, "[") {
+				hasTextEntry = reTextEntry.MatchString(val)
+				if hasTextEntry {
+					val = strings.TrimSpace(reTextEntry.ReplaceAllString(val, ""))
+				}
+				exclusive = reExclusive.MatchString(val)
+				if exclusive {
+					val = strings.TrimSpace(reExclusive.ReplaceAllString(val, ""))
+				}
+				ann := reChoiceAnnotation.FindStringSubmatch(val)
+				if len(ann) >= 3 {
+					val = strings.TrimSpace(ann[1])
+					varname = ann[2]
+					if len(ann) > 3 {
+						recode = ann[3]
+					}
 				}
 			}
 
@@ -361,29 +426,29 @@ func ParseSurvey(text string) (*SurveySpec, error) {
 				itemIdx := len(currentQuestion.Rows)
 				lastItem = trackedItem{kind: kindRow, index: itemIdx}
 				if varname != "" {
-					currentQuestion.VariableNames[itemIdx] = varname
+					setVariableName(currentQuestion, itemIdx, varname)
 				}
 				if recode != "" {
-					currentQuestion.RecodeValues[itemIdx] = recode
+					setRecodeValue(currentQuestion, itemIdx, recode)
 				}
 				if exclusive {
-					currentQuestion.ExclusiveChoices[itemIdx] = true
+					setExclusiveChoice(currentQuestion, itemIdx)
 				}
 			} else {
 				currentQuestion.Choices = append(currentQuestion.Choices, val)
 				itemIdx := len(currentQuestion.Choices)
 				lastItem = trackedItem{kind: kindChoice, index: itemIdx}
 				if varname != "" {
-					currentQuestion.VariableNames[itemIdx] = varname
+					setVariableName(currentQuestion, itemIdx, varname)
 				}
 				if recode != "" {
-					currentQuestion.RecodeValues[itemIdx] = recode
+					setRecodeValue(currentQuestion, itemIdx, recode)
 				}
 				if hasTextEntry {
-					currentQuestion.TextEntryChoices[itemIdx] = true
+					setTextEntryChoice(currentQuestion, itemIdx)
 				}
 				if exclusive {
-					currentQuestion.ExclusiveChoices[itemIdx] = true
+					setExclusiveChoice(currentQuestion, itemIdx)
 				}
 			}
 			continue
