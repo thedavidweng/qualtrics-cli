@@ -256,7 +256,13 @@ show-if: @library/1 Selected
 	if code != 0 {
 		t.Fatalf("offline QSF build exited %d: %s", code, stderr)
 	}
-	if !strings.Contains(stderr, "@library") || !strings.Contains(strings.ToLower(stderr), "warning") {
+	warned := slices.ContainsFunc(strings.Split(stderr, "\n"), func(line string) bool {
+		message := strings.ToLower(strings.TrimSpace(line))
+		return strings.HasPrefix(message, "warning:") && strings.Contains(message, "@library") &&
+			(strings.Contains(message, "expands") || strings.Contains(message, "ambigu") ||
+				strings.Contains(message, "first generated"))
+	})
+	if !warned {
 		t.Fatalf("expected a warning about the ambiguous Likert set reference, got %q", stderr)
 	}
 	raw, err := os.ReadFile(output)
@@ -319,5 +325,11 @@ show-if: @library/1 Selected
 		matrix.Choices["2"].Display != "Study rooms" || len(matrix.Answers) != 2 ||
 		matrix.Answers["1"].Display != "Low" || matrix.Answers["2"].Display != "High" {
 		t.Fatalf("ordinary matrix changed: %+v", matrix)
+	}
+	followup := questions[3]
+	if followup.QuestionType != "MC" || followup.Selector != "SAVR" ||
+		followup.QuestionText != "Tell us more?" || len(followup.Choices) != 2 ||
+		followup.Choices["1"].Display != "Yes" || followup.Choices["2"].Display != "No" {
+		t.Fatalf("expected the conditional follow-up question, got %+v", followup)
 	}
 }
