@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,68 @@ import (
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
 )
 
+var (
+	listOffset int
+	listLimit  int
+	listAll    bool
+
+	cachedCfg    *config.Config
+	cachedCfgErr error
+	cfgLoaded    bool
+)
+
+func loadConfig() (*config.Config, error) {
+	if !cfgLoaded {
+		cachedCfg, cachedCfgErr = config.Load(cfgFile)
+		cfgLoaded = true
+	}
+	return cachedCfg, cachedCfgErr
+}
+
+func registerListFlags(cmd *cobra.Command) {
+	cmd.Flags().IntVar(&listOffset, "offset", 0, "result offset")
+	cmd.Flags().IntVar(&listLimit, "limit", 100, "page size")
+	cmd.Flags().BoolVar(&listAll, "all", false, "walk every page")
+}
+
+func paginatedList[T any](cmd *cobra.Command, fetch func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[T], error)) func(context.Context, *qualtrics.Client) ([]T, *output.PaginationMeta, error) {
+	return func(ctx context.Context, client *qualtrics.Client) ([]T, *output.PaginationMeta, error) {
+		if listAll {
+			if cmd.Flags().Changed("offset") {
+				return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
+			}
+			items, err := qualtrics.Paginate(ctx, func(ctx context.Context, opts qualtrics.ListOptions) (qualtrics.Page[T], error) {
+				return fetch(ctx, client, opts)
+			}, listLimit)
+			return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
+		}
+		page, err := fetch(ctx, client, qualtrics.ListOptions{Offset: listOffset, Limit: listLimit})
+		if err != nil {
+			return nil, nil, err
+		}
+		return page.Items, &output.PaginationMeta{
+			Limit:   listLimit,
+			Offset:  listOffset,
+			Total:   page.Total,
+			HasMore: page.HasMore,
+		}, nil
+	}
+}
+
+func requireJSONPayload(path string) ([]byte, *errors.Error) {
+	if path == "" {
+		return nil, errors.New(errors.InvalidArguments, "-f <file> is required (use - for stdin)", errors.CatValidation, false, nil)
+	}
+	payload, err := readPayload(path)
+	if err != nil {
+		return nil, errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err)
+	}
+	if !json.Valid(payload) {
+		return nil, errors.New(errors.InvalidArguments, "payload is not valid JSON", errors.CatValidation, false, nil)
+	}
+	return payload, nil
+}
+
 type CommandDeps struct {
 	Start    time.Time
 	Renderer *output.Renderer
@@ -26,7 +89,7 @@ type CommandDeps struct {
 }
 
 func newDeps(renderer *output.Renderer, command string, start time.Time) (CommandDeps, bool) {
-	cfg, err := config.Load(cfgFile)
+	cfg, err := loadConfig()
 	if err != nil {
 		handleError(renderer, command, errors.New(errors.InternalError, "failed to load config", errors.CatInternal, false, err), start)
 		return CommandDeps{}, false

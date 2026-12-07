@@ -43,7 +43,7 @@ var eventSubsCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "events.subscriptions.create", "failed to create subscription", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(eventPayloadFile)
+				payload, verr := requireJSONPayload(eventPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}

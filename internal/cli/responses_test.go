@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +77,47 @@ func TestExtractZipRejectsEscape(t *testing.T) {
 
 	if err := extractZip(path); err == nil {
 		t.Fatal("expected zip-slip rejection")
+	}
+}
+
+func BenchmarkExtractZip(b *testing.B) {
+	dir := b.TempDir()
+	path := filepath.Join(dir, "export.zip")
+	entries := map[string]string{}
+	row := "R_0000001,answer text,more answer text,2024-01-01\n"
+	for i := 0; i < 20; i++ {
+		content := ""
+		for j := 0; j < 2000; j++ {
+			content += row
+		}
+		entries[fmt.Sprintf("data/%03d.csv", i)] = content
+	}
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, content := range entries {
+		f, err := w.Create(name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := f.Write([]byte(content)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := extractZip(path); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "export_extracted")); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

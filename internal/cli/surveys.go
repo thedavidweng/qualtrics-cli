@@ -6,9 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/thedavidweng/qualtrics-cli/internal/config"
 	"github.com/thedavidweng/qualtrics-cli/internal/errors"
-	"github.com/thedavidweng/qualtrics-cli/internal/output"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
 )
@@ -17,9 +15,6 @@ var (
 	surveyName     string
 	surveyLanguage string
 	surveyCategory string
-	listOffset     int
-	listLimit      int
-	listAll        bool
 )
 
 var surveysCmd = &cobra.Command{
@@ -32,25 +27,9 @@ var surveysListCmd = &cobra.Command{
 	Short: "List surveys",
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "surveys.list", "failed to list surveys",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.Survey, *output.PaginationMeta, error) {
-				if listAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					surveys, err := qualtrics.Paginate(ctx, client.ListSurveys, listLimit)
-					return surveys, &output.PaginationMeta{Limit: len(surveys), Total: len(surveys)}, err
-				}
-				page, err := client.ListSurveys(ctx, qualtrics.ListOptions{Offset: listOffset, Limit: listLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   listLimit,
-					Offset:  listOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Survey], error) {
+				return client.ListSurveys(ctx, opts)
+			}),
 			func(surveys []qualtrics.Survey) {
 				if fullOutput {
 					printJSON(surveys)
@@ -145,7 +124,7 @@ var surveysDeleteCmd = &cobra.Command{
 }
 
 func currentDatacenter() string {
-	cfg, err := config.Load(cfgFile)
+	cfg, err := loadConfig()
 	if err != nil || cfg.Active == nil || cfg.Active.Datacenter == "" {
 		return "<datacenter>"
 	}
@@ -165,9 +144,7 @@ func init() {
 	surveysCmd.AddCommand(surveysCreateCmd)
 	surveysCmd.AddCommand(surveysDeleteCmd)
 
-	surveysListCmd.Flags().IntVar(&listOffset, "offset", 0, "result offset")
-	surveysListCmd.Flags().IntVar(&listLimit, "limit", 100, "page size")
-	surveysListCmd.Flags().BoolVar(&listAll, "all", false, "walk every page")
+	registerListFlags(surveysListCmd)
 
 	surveysCreateCmd.Flags().StringVar(&surveyName, "name", "", "survey name")
 	surveysCreateCmd.Flags().StringVar(&surveyLanguage, "language", "EN", "survey language")

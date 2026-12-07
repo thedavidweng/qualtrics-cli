@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/thedavidweng/qualtrics-cli/internal/errors"
-	"github.com/thedavidweng/qualtrics-cli/internal/output"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
 )
@@ -16,9 +15,6 @@ import (
 var (
 	distSurveyID    string
 	distPayloadFile string
-	distLimit       int
-	distOffset      int
-	distAll         bool
 )
 
 var distributionsCmd = &cobra.Command{
@@ -31,27 +27,9 @@ var distributionsListCmd = &cobra.Command{
 	Short: "List distributions for a survey",
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "distributions.list", "failed to list distributions",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.Distribution, *output.PaginationMeta, error) {
-				if distAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					items, err := qualtrics.Paginate(ctx, func(ctx context.Context, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Distribution], error) {
-						return client.ListDistributions(ctx, distSurveyID, opts)
-					}, distLimit)
-					return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
-				}
-				page, err := client.ListDistributions(ctx, distSurveyID, qualtrics.ListOptions{Offset: distOffset, Limit: distLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   distLimit,
-					Offset:  distOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Distribution], error) {
+				return client.ListDistributions(ctx, distSurveyID, opts)
+			}),
 			func(items []qualtrics.Distribution) {
 				if fullOutput {
 					printJSON(items)
@@ -85,7 +63,7 @@ var distributionsCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "distributions.create", "failed to create distribution", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(distPayloadFile)
+				payload, verr := requireJSONPayload(distPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -136,27 +114,9 @@ var distLinksListCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "distributions.links.list", "failed to list distribution links",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.DistributionLink, *output.PaginationMeta, error) {
-				if distAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					items, err := qualtrics.Paginate(ctx, func(ctx context.Context, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.DistributionLink], error) {
-						return client.ListDistributionLinks(ctx, args[0], distSurveyID, opts)
-					}, distLimit)
-					return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
-				}
-				page, err := client.ListDistributionLinks(ctx, args[0], distSurveyID, qualtrics.ListOptions{Offset: distOffset, Limit: distLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   distLimit,
-					Offset:  distOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.DistributionLink], error) {
+				return client.ListDistributionLinks(ctx, args[0], distSurveyID, opts)
+			}),
 			func(items []qualtrics.DistributionLink) {
 				if fullOutput {
 					printJSON(items)
@@ -191,7 +151,7 @@ var distLinksCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "distributions.links.create", "failed to create distribution links", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(distPayloadFile)
+				payload, verr := requireJSONPayload(distPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -220,7 +180,7 @@ var distLinksUpdateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "distributions.links.update", "failed to update distribution link", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(distPayloadFile)
+				payload, verr := requireJSONPayload(distPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -254,20 +214,6 @@ var distLinksDeleteCmd = &cobra.Command{
 	},
 }
 
-func requireFile(path string) ([]byte, *errors.Error) {
-	if path == "" {
-		return nil, errors.New(errors.InvalidArguments, "-f <file> is required (use - for stdin)", errors.CatValidation, false, nil)
-	}
-	payload, err := readPayload(path)
-	if err != nil {
-		return nil, errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err)
-	}
-	if !json.Valid(payload) {
-		return nil, errors.New(errors.InvalidArguments, "payload is not valid JSON", errors.CatValidation, false, nil)
-	}
-	return payload, nil
-}
-
 func init() {
 	distributionsCmd.AddCommand(distributionsListCmd)
 	distributionsCmd.AddCommand(distributionsShowCmd)
@@ -282,18 +228,14 @@ func init() {
 	distLinksCmd.AddCommand(distLinksDeleteCmd)
 
 	distributionsListCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID filter")
-	distributionsListCmd.Flags().IntVar(&distOffset, "offset", 0, "result offset")
-	distributionsListCmd.Flags().IntVar(&distLimit, "limit", 100, "page size")
-	distributionsListCmd.Flags().BoolVar(&distAll, "all", false, "walk every page")
+	registerListFlags(distributionsListCmd)
 
 	distributionsShowCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID")
 
 	distributionsCreateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "distribution JSON file (- for stdin)")
 
 	distLinksListCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID")
-	distLinksListCmd.Flags().IntVar(&distOffset, "offset", 0, "result offset")
-	distLinksListCmd.Flags().IntVar(&distLimit, "limit", 100, "page size")
-	distLinksListCmd.Flags().BoolVar(&distAll, "all", false, "walk every page")
+	registerListFlags(distLinksListCmd)
 
 	distLinksCreateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "links JSON file (- for stdin)")
 	distLinksUpdateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "link JSON file (- for stdin)")
