@@ -362,23 +362,34 @@ func extractZip(path string) error {
 	return nil
 }
 
-func extractZipEntry(f *zip.File, target string) (err error) {
+// extractZipEntry streams one entry into a temporary file next to target and
+// renames it into place only after the copy (and the zip CRC check at EOF)
+// succeeds, so a corrupt entry never truncates an earlier extraction.
+func extractZipEntry(f *zip.File, target string) error {
 	rc, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rc.Close() }()
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := out.Close(); err == nil {
-			err = cerr
+	tmpPath := tmp.Name()
+	_, copyErr := io.Copy(tmp, rc)
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		if copyErr != nil {
+			return copyErr
 		}
-	}()
-	_, err = io.Copy(out, rc)
-	return err
+		return closeErr
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func init() {

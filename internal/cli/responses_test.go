@@ -121,3 +121,51 @@ func BenchmarkExtractZip(b *testing.B) {
 		}
 	}
 }
+
+func TestExtractZipCorruptEntryKeepsExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	f, err := w.CreateHeader(&zip.FileHeader{Name: "responses.csv", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("ResponseId,Q1\nR_2,5\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := bytes.Replace(buf.Bytes(), []byte("R_2,5"), []byte("R_2,6"), 1)
+
+	path := filepath.Join(dir, "export.zip")
+	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(dir, "export_extracted")
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(outDir, "responses.csv")
+	if err := os.WriteFile(existing, []byte("previous"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := extractZip(path); err == nil {
+		t.Fatal("expected checksum error for corrupt entry")
+	}
+	data, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "previous" {
+		t.Fatalf("existing file overwritten: %q", data)
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("temporary files left behind: %v", entries)
+	}
+}
