@@ -15,65 +15,50 @@ type DefinitionOutput struct {
 }
 
 func ConvertQSFToDefinition(data []byte) ([]byte, error) {
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	doc, err := parseQSFDocument(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse QSF JSON: %w", err)
 	}
 
-	entry, _ := raw["SurveyEntry"].(map[string]any)
-	surveyID, _ := entry["SurveyID"].(string)
-	surveyName, _ := entry["SurveyName"].(string)
-
-	elements, _ := raw["SurveyElements"].([]any)
+	entry := doc.entry()
 
 	blocksMap := make(map[string]any)
 	questionsMap := make(map[string]json.RawMessage)
 	var flowRaw json.RawMessage
 	var optionsRaw json.RawMessage
 
-	for _, el := range elements {
-		m, ok := el.(map[string]any)
-		if !ok {
-			continue
-		}
-		elType, _ := m["Element"].(string)
-
-		switch elType {
+	for _, el := range doc.elements() {
+		switch el.Element {
 		case "BL":
-			blPayload, ok := m["Payload"].([]any)
-			if ok {
-				for _, b := range blPayload {
-					bm, ok := b.(map[string]any)
-					if !ok {
-						continue
-					}
-					if bm["Type"] == "Trash" {
-						continue
-					}
-					bID, _ := bm["ID"].(string)
-					if bID != "" {
-						blocksMap[bID] = bm
-					}
+			var blPayload []json.RawMessage
+			if err := json.Unmarshal(el.Payload, &blPayload); err != nil {
+				continue
+			}
+			for _, rawBlock := range blPayload {
+				block := decodeObject(rawBlock)
+				if block == nil {
+					continue
 				}
+				id := block.str("ID")
+				if block.str("Type") == "Trash" || id == "" {
+					continue
+				}
+				blocksMap[id] = rawBlock
 			}
 		case "FL":
-			b, _ := json.Marshal(m["Payload"])
-			flowRaw = b
+			flowRaw = el.Payload
 		case "SO":
-			b, _ := json.Marshal(m["Payload"])
-			optionsRaw = b
+			optionsRaw = el.Payload
 		case "SQ":
-			qid, _ := m["PrimaryAttribute"].(string)
-			if qid != "" {
-				b, _ := json.Marshal(m["Payload"])
-				questionsMap[qid] = b
+			if el.PrimaryAttribute != "" {
+				questionsMap[el.PrimaryAttribute] = el.Payload
 			}
 		}
 	}
 
 	def := DefinitionOutput{
-		SurveyID:     surveyID,
-		SurveyName:   surveyName,
+		SurveyID:     entry.SurveyID,
+		SurveyName:   entry.SurveyName,
 		Blocks:       blocksMap,
 		Questions:    questionsMap,
 		Flow:         flowRaw,
