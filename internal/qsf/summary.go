@@ -34,8 +34,8 @@ func SummarizeQSF(data []byte) (*SummaryInfo, error) {
 	var blocks []BlockSummary
 	totalQ := 0
 
-	for _, el := range doc.SurveyElements {
-		elementCounts[el.Element]++
+	for _, el := range doc.elements() {
+		elementCounts[string(el.Element)]++
 
 		switch el.Element {
 		case "BL":
@@ -44,30 +44,30 @@ func SummarizeQSF(data []byte) (*SummaryInfo, error) {
 				continue
 			}
 			for _, rawBlock := range blPayload {
-				var bm struct {
-					ID            string `json:"ID"`
-					Description   string `json:"Description"`
-					Type          string `json:"Type"`
-					BlockElements []struct {
-						Type string `json:"Type"`
-					} `json:"BlockElements"`
+				var bm *struct {
+					ID            looseString     `json:"ID"`
+					Description   looseString     `json:"Description"`
+					Type          looseString     `json:"Type"`
+					BlockElements json.RawMessage `json:"BlockElements"`
 				}
-				if err := json.Unmarshal(rawBlock, &bm); err != nil {
+				if err := json.Unmarshal(rawBlock, &bm); err != nil || bm == nil {
 					continue
 				}
 				if bm.Type == "Trash" {
 					continue
 				}
 				qCount := 0
-				for _, item := range bm.BlockElements {
+				for _, item := range decodeObjects[struct {
+					Type looseString `json:"Type"`
+				}](bm.BlockElements) {
 					if item.Type == "Question" {
 						qCount++
 					}
 				}
 				blocks = append(blocks, BlockSummary{
-					ID:          bm.ID,
-					Description: bm.Description,
-					Type:        bm.Type,
+					ID:          string(bm.ID),
+					Description: string(bm.Description),
+					Type:        string(bm.Type),
 					Questions:   qCount,
 				})
 			}
@@ -77,9 +77,9 @@ func SummarizeQSF(data []byte) (*SummaryInfo, error) {
 	}
 
 	return &SummaryInfo{
-		SurveyID:    entry.SurveyID,
-		SurveyName:  entry.SurveyName,
-		Language:    entry.SurveyLanguage,
+		SurveyID:    string(entry.SurveyID),
+		SurveyName:  string(entry.SurveyName),
+		Language:    string(entry.SurveyLanguage),
 		BlockCount:  len(blocks),
 		TotalQCount: totalQ,
 		Blocks:      blocks,

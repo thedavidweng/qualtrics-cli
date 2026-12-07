@@ -27,7 +27,7 @@ func ConvertQSFToDefinition(data []byte) ([]byte, error) {
 	var flowRaw json.RawMessage
 	var optionsRaw json.RawMessage
 
-	for _, el := range doc.SurveyElements {
+	for _, el := range doc.elements() {
 		switch el.Element {
 		case "BL":
 			var blPayload []json.RawMessage
@@ -35,14 +35,14 @@ func ConvertQSFToDefinition(data []byte) ([]byte, error) {
 				continue
 			}
 			for _, rawBlock := range blPayload {
-				var header qsfBlockHeader
-				if err := json.Unmarshal(rawBlock, &header); err != nil {
+				var header *qsfBlockHeader
+				if err := json.Unmarshal(rawBlock, &header); err != nil || header == nil {
 					continue
 				}
 				if header.Type == "Trash" || header.ID == "" {
 					continue
 				}
-				blocksMap[header.ID] = rawBlock
+				blocksMap[string(header.ID)] = rawBlock
 			}
 		case "FL":
 			flowRaw = el.Payload
@@ -50,14 +50,14 @@ func ConvertQSFToDefinition(data []byte) ([]byte, error) {
 			optionsRaw = el.Payload
 		case "SQ":
 			if el.PrimaryAttribute != "" {
-				questionsMap[el.PrimaryAttribute] = el.Payload
+				questionsMap[string(el.PrimaryAttribute)] = el.Payload
 			}
 		}
 	}
 
 	def := DefinitionOutput{
-		SurveyID:     entry.SurveyID,
-		SurveyName:   entry.SurveyName,
+		SurveyID:     string(entry.SurveyID),
+		SurveyName:   string(entry.SurveyName),
 		Blocks:       blocksMap,
 		Questions:    questionsMap,
 		Flow:         flowRaw,
