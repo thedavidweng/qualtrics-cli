@@ -23,71 +23,63 @@ type BlockSummary struct {
 }
 
 func SummarizeQSF(data []byte) (*SummaryInfo, error) {
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	doc, err := parseQSFDocument(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse QSF JSON: %w", err)
 	}
 
-	entry, _ := raw["SurveyEntry"].(map[string]any)
-	surveyID, _ := entry["SurveyID"].(string)
-	surveyName, _ := entry["SurveyName"].(string)
-	lang, _ := entry["SurveyLanguage"].(string)
-
-	elements, _ := raw["SurveyElements"].([]any)
+	entry := doc.entry()
 	elementCounts := make(map[string]int)
 
 	var blocks []BlockSummary
 	totalQ := 0
 
-	for _, el := range elements {
-		m, ok := el.(map[string]any)
-		if !ok {
-			continue
-		}
-		elType, _ := m["Element"].(string)
-		elementCounts[elType]++
+	for _, el := range doc.SurveyElements {
+		elementCounts[el.Element]++
 
-		if elType == "BL" {
-			blPayload, ok := m["Payload"].([]any)
-			if ok {
-				for _, b := range blPayload {
-					bm, ok := b.(map[string]any)
-					if !ok {
-						continue
-					}
-					bType, _ := bm["Type"].(string)
-					if bType == "Trash" {
-						continue
-					}
-					bID, _ := bm["ID"].(string)
-					bDesc, _ := bm["Description"].(string)
-					elems, _ := bm["BlockElements"].([]any)
-					qCount := 0
-					for _, item := range elems {
-						im, ok := item.(map[string]any)
-						if ok && im["Type"] == "Question" {
-							qCount++
-						}
-					}
-					blocks = append(blocks, BlockSummary{
-						ID:          bID,
-						Description: bDesc,
-						Type:        bType,
-						Questions:   qCount,
-					})
-				}
+		switch el.Element {
+		case "BL":
+			var blPayload []json.RawMessage
+			if err := json.Unmarshal(el.Payload, &blPayload); err != nil {
+				continue
 			}
-		}
-
-		if elType == "SQ" {
+			for _, rawBlock := range blPayload {
+				var bm struct {
+					ID            string `json:"ID"`
+					Description   string `json:"Description"`
+					Type          string `json:"Type"`
+					BlockElements []struct {
+						Type string `json:"Type"`
+					} `json:"BlockElements"`
+				}
+				if err := json.Unmarshal(rawBlock, &bm); err != nil {
+					continue
+				}
+				if bm.Type == "Trash" {
+					continue
+				}
+				qCount := 0
+				for _, item := range bm.BlockElements {
+					if item.Type == "Question" {
+						qCount++
+					}
+				}
+				blocks = append(blocks, BlockSummary{
+					ID:          bm.ID,
+					Description: bm.Description,
+					Type:        bm.Type,
+					Questions:   qCount,
+				})
+			}
+		case "SQ":
 			totalQ++
 		}
 	}
 
 	return &SummaryInfo{
-		SurveyID:    surveyID,
-		SurveyName:  surveyName,
-		Language:    lang,
+		SurveyID:    entry.SurveyID,
+		SurveyName:  entry.SurveyName,
+		Language:    entry.SurveyLanguage,
 		BlockCount:  len(blocks),
 		TotalQCount: totalQ,
 		Blocks:      blocks,
