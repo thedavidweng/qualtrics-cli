@@ -2,7 +2,6 @@ package cli
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -97,19 +96,19 @@ var responsesExportStartCmd = &cobra.Command{
 	},
 }
 
-func waitExport(cmd *cobra.Command, surveyID, progressID string) {
+func pollJob(cmd *cobra.Command, command, kind, progressID string, interval time.Duration, fetch func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error), onComplete func(ctx context.Context, renderer *output.Renderer, deps CommandDeps, start time.Time, status qualtrics.Job)) {
 	start := time.Now()
 	renderer := output.NewRenderer(nil, nil, jsonMode, pretty)
-	deps, ok := newDeps(renderer, "responses.export.wait", start)
+	deps, ok := newDeps(renderer, command, start)
 	if !ok {
 		return
 	}
 
 	ctx := cmd.Context()
 	for {
-		status, err := deps.Client.GetExport(ctx, progressID)
+		status, err := fetch(ctx, deps.Client)
 		if err != nil {
-			handleError(renderer, "responses.export.wait", wrapError(err, "export failed"), start)
+			handleError(renderer, command, wrapError(err, kind+" failed"), start)
 			return
 		}
 		if !jsonMode {
@@ -120,60 +119,93 @@ func waitExport(cmd *cobra.Command, surveyID, progressID string) {
 			if !jsonMode {
 				fmt.Fprintln(os.Stderr)
 			}
-			downloadExport(ctx, renderer, deps, surveyID, progressID, start)
+			onComplete(ctx, renderer, deps, start, status)
 			return
 		case qualtrics.JobFailed:
-			handleError(renderer, "responses.export.wait", errors.New(errors.APIError, fmt.Sprintf("export %s failed", progressID), errors.CatAPI, false, nil), start)
+			handleError(renderer, command, errors.New(errors.APIError, fmt.Sprintf("%s %s failed", kind, progressID), errors.CatAPI, false, nil), start)
 			return
 		}
 		select {
 		case <-ctx.Done():
-			handleError(renderer, "responses.export.wait", errors.New(errors.NetworkTimeout, "canceled while waiting for export", errors.CatNetwork, false, ctx.Err()), start)
+			handleError(renderer, command, errors.New(errors.NetworkTimeout, "canceled while waiting for "+kind, errors.CatNetwork, false, ctx.Err()), start)
 			return
-		case <-time.After(exportInterval):
+		case <-time.After(interval):
 		}
 	}
 }
 
-func downloadExport(ctx context.Context, renderer *output.Renderer, deps CommandDeps, surveyID, progressID string, start time.Time) {
-	data, filename, err := deps.Client.DownloadExport(ctx, progressID)
+func waitExport(cmd *cobra.Command, surveyID, progressID string) {
+	pollJob(cmd, "responses.export.wait", "export", progressID, exportInterval,
+		func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error) {
+			return client.GetExport(ctx, progressID)
+		},
+		func(ctx context.Context, renderer *output.Renderer, deps CommandDeps, start time.Time, status qualtrics.Job) {
+			payload, err := downloadExportPayload(ctx, deps.Client, progressID, surveyID)
+			if err != nil {
+				handleError(renderer, "responses.export.download", wrapError(err, "download failed"), start)
+				return
+			}
+			if jsonMode {
+				renderer.RenderSuccess(output.NewEnvelope("responses.export.download", profile, output.SchemaVersion, requestID, payload, time.Since(start)))
+				return
+			}
+			if fullOutput {
+				printJSON(payload)
+				return
+			}
+			fmt.Printf("wrote %v bytes to %v\n", payload["bytes"], payload["path"])
+		})
+}
+
+func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progressID, surveyID string) (map[string]any, error) {
+	data, filename, err := client.DownloadExport(ctx, progressID)
 	if err != nil {
-		handleError(renderer, "responses.export.download", wrapError(err, "download failed"), start)
-		return
+		return nil, err
 	}
 	outPath := exportOutput
 	if outPath == "" {
 		base := strings.TrimSuffix(filename, ".zip")
 		if base == "" {
-			base = surveyID + "_" + progressID
+			base = progressID
+			if surveyID != "" && surveyID != progressID {
+				base = surveyID + "_" + progressID
+			}
 		}
 		outPath = base + ".zip"
 	}
 	if err := writeFile(outPath, data); err != nil {
-		handleError(renderer, "responses.export.download", wrapError(err, "failed to write file"), start)
-		return
+		return nil, err
 	}
 	if exportExtract {
 		if err := extractZip(outPath); err != nil {
-			handleError(renderer, "responses.export.download", wrapError(err, "failed to extract"), start)
-			return
+			return nil, err
 		}
 	}
-	payload := map[string]any{
+	return map[string]any{
 		"progress_id": progressID,
 		"bytes":       len(data),
 		"path":        outPath,
 		"extracted":   exportExtract,
-	}
-	if jsonMode {
-		renderer.RenderSuccess(output.NewEnvelope("responses.export.download", profile, output.SchemaVersion, requestID, payload, time.Since(start)))
-		return
-	}
-	if fullOutput {
-		printJSON(payload)
-		return
-	}
-	fmt.Printf("wrote %d bytes to %s\n", len(data), outPath)
+	}, nil
+}
+
+func pollImport(cmd *cobra.Command, progressID string) {
+	pollJob(cmd, "responses.import.wait", "import", progressID, importInterval,
+		func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error) {
+			return client.GetImport(ctx, progressID)
+		},
+		func(ctx context.Context, renderer *output.Renderer, deps CommandDeps, start time.Time, status qualtrics.Job) {
+			payload := map[string]any{
+				"progress_id":      progressID,
+				"status":           string(status.Status),
+				"percent_complete": status.PercentComplete,
+			}
+			if jsonMode {
+				renderer.RenderSuccess(output.NewEnvelope("responses.import.wait", profile, output.SchemaVersion, requestID, payload, time.Since(start)))
+				return
+			}
+			fmt.Printf("import %s complete\n", progressID)
+		})
 }
 
 var responsesExportStatusCmd = &cobra.Command{
@@ -203,32 +235,7 @@ var responsesExportDownloadCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		run(cmd.Context(), "responses.export.download", "failed to download export",
 			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				data, filename, err := client.DownloadExport(ctx, args[0])
-				if err != nil {
-					return nil, err
-				}
-				outPath := exportOutput
-				if outPath == "" {
-					base := strings.TrimSuffix(filename, ".zip")
-					if base == "" {
-						base = args[0]
-					}
-					outPath = base + ".zip"
-				}
-				if err := writeFile(outPath, data); err != nil {
-					return nil, err
-				}
-				if exportExtract {
-					if err := extractZip(outPath); err != nil {
-						return nil, err
-					}
-				}
-				return map[string]any{
-					"progress_id": args[0],
-					"bytes":       len(data),
-					"path":        outPath,
-					"extracted":   exportExtract,
-				}, nil
+				return downloadExportPayload(ctx, client, args[0], args[0])
 			},
 			func(data any) {
 				if fullOutput {
@@ -281,53 +288,6 @@ var responsesImportStartCmd = &cobra.Command{
 	},
 }
 
-func pollImport(cmd *cobra.Command, progressID string) {
-	start := time.Now()
-	renderer := output.NewRenderer(nil, nil, jsonMode, pretty)
-	deps, ok := newDeps(renderer, "responses.import.wait", start)
-	if !ok {
-		return
-	}
-
-	ctx := cmd.Context()
-	for {
-		status, err := deps.Client.GetImport(ctx, progressID)
-		if err != nil {
-			handleError(renderer, "responses.import.wait", wrapError(err, "import failed"), start)
-			return
-		}
-		if !jsonMode {
-			_, _ = fmt.Fprintf(os.Stderr, "\rprogress: %.0f%% (%s)   ", status.PercentComplete, status.Status)
-		}
-		switch status.Status {
-		case qualtrics.JobComplete:
-			if !jsonMode {
-				fmt.Fprintln(os.Stderr)
-			}
-			payload := map[string]any{
-				"progress_id":      progressID,
-				"status":           string(status.Status),
-				"percent_complete": status.PercentComplete,
-			}
-			if jsonMode {
-				renderer.RenderSuccess(output.NewEnvelope("responses.import.wait", profile, output.SchemaVersion, requestID, payload, time.Since(start)))
-				return
-			}
-			fmt.Printf("import %s complete\n", progressID)
-			return
-		case qualtrics.JobFailed:
-			handleError(renderer, "responses.import.wait", errors.New(errors.APIError, fmt.Sprintf("import %s failed", progressID), errors.CatAPI, false, nil), start)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			handleError(renderer, "responses.import.wait", errors.New(errors.NetworkTimeout, "canceled while waiting for import", errors.CatNetwork, false, ctx.Err()), start)
-			return
-		case <-time.After(importInterval):
-		}
-	}
-}
-
 var responsesImportStatusCmd = &cobra.Command{
 	Use:   "status <progressId>",
 	Short: "Check an import job",
@@ -375,14 +335,11 @@ var responsesImportUploadCmd = &cobra.Command{
 }
 
 func extractZip(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	reader, err := zip.OpenReader(path)
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
 	}
+	defer func() { _ = reader.Close() }()
 	dir := strings.TrimSuffix(path, ".zip") + "_extracted"
 	for _, f := range reader.File {
 		target := filepath.Join(dir, f.Name)
@@ -395,21 +352,42 @@ func extractZip(path string) error {
 			}
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return err
-		}
-		content, err := io.ReadAll(rc)
-		_ = rc.Close()
-		if err != nil {
-			return err
-		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, content, 0o600); err != nil {
+		if err := extractZipEntry(f, target); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// extractZipEntry streams one entry into a temporary file next to target and
+// renames it into place only after the copy (and the zip CRC check at EOF)
+// succeeds, so a corrupt entry never truncates an earlier extraction.
+func extractZipEntry(f *zip.File, target string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	_, copyErr := io.Copy(tmp, rc)
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
 	}
 	return nil
 }

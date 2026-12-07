@@ -8,17 +8,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/thedavidweng/qualtrics-cli/internal/errors"
-	"github.com/thedavidweng/qualtrics-cli/internal/output"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
 )
 
-var (
-	dirPayloadFile string
-	dirLimit       int
-	dirOffset      int
-	dirAll         bool
-)
+var dirPayloadFile string
 
 var directoriesCmd = &cobra.Command{
 	Use:   "directories",
@@ -30,25 +24,9 @@ var directoriesListCmd = &cobra.Command{
 	Short: "List directories",
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "directories.list", "failed to list directories",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.Directory, *output.PaginationMeta, error) {
-				if dirAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					items, err := qualtrics.Paginate(ctx, client.ListDirectories, dirLimit)
-					return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
-				}
-				page, err := client.ListDirectories(ctx, qualtrics.ListOptions{Offset: dirOffset, Limit: dirLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   dirLimit,
-					Offset:  dirOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Directory], error) {
+				return client.ListDirectories(ctx, opts)
+			}),
 			func(items []qualtrics.Directory) {
 				if fullOutput {
 					printJSON(items)
@@ -82,7 +60,7 @@ var directoriesCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.create", "failed to create directory", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -111,7 +89,7 @@ var directoriesUpdateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.update", "failed to update directory", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -158,27 +136,9 @@ var mailinglistsListCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "directories.mailinglists.list", "failed to list mailing lists",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.MailingList, *output.PaginationMeta, error) {
-				if dirAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					items, err := qualtrics.Paginate(ctx, func(ctx context.Context, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.MailingList], error) {
-						return client.ListMailingLists(ctx, args[0], opts)
-					}, dirLimit)
-					return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
-				}
-				page, err := client.ListMailingLists(ctx, args[0], qualtrics.ListOptions{Offset: dirOffset, Limit: dirLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   dirLimit,
-					Offset:  dirOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.MailingList], error) {
+				return client.ListMailingLists(ctx, args[0], opts)
+			}),
 			func(items []qualtrics.MailingList) {
 				if fullOutput {
 					printJSON(items)
@@ -213,7 +173,7 @@ var mailinglistsCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.mailinglists.create", "failed to create mailing list", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -242,7 +202,7 @@ var mailinglistsUpdateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.mailinglists.update", "failed to update mailing list", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -289,27 +249,9 @@ var contactsListCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		runList(cmd.Context(), "directories.mailinglists.contacts.list", "failed to list contacts",
-			func(ctx context.Context, client *qualtrics.Client) ([]qualtrics.Contact, *output.PaginationMeta, error) {
-				if dirAll {
-					if cmd.Flags().Changed("offset") {
-						return nil, nil, errors.New(errors.InvalidArguments, "--all cannot be combined with --offset", errors.CatValidation, false, nil)
-					}
-					items, err := qualtrics.Paginate(ctx, func(ctx context.Context, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Contact], error) {
-						return client.ListContacts(ctx, args[0], args[1], opts)
-					}, dirLimit)
-					return items, &output.PaginationMeta{Limit: len(items), Total: len(items)}, err
-				}
-				page, err := client.ListContacts(ctx, args[0], args[1], qualtrics.ListOptions{Offset: dirOffset, Limit: dirLimit})
-				if err != nil {
-					return nil, nil, err
-				}
-				return page.Items, &output.PaginationMeta{
-					Limit:   dirLimit,
-					Offset:  dirOffset,
-					Total:   page.Total,
-					HasMore: page.HasMore,
-				}, nil
-			},
+			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Contact], error) {
+				return client.ListContacts(ctx, args[0], args[1], opts)
+			}),
 			func(items []qualtrics.Contact) {
 				if fullOutput {
 					printJSON(items)
@@ -344,7 +286,7 @@ var contactsCreateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.mailinglists.contacts.create", "failed to create contact", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -373,7 +315,7 @@ var contactsUpdateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		runMutation(cmd, "directories.mailinglists.contacts.update", "failed to update contact", safety.TierMutation,
 			func() (mutation, *errors.Error) {
-				payload, verr := requireFile(dirPayloadFile)
+				payload, verr := requireJSONPayload(dirPayloadFile)
 				if verr != nil {
 					return mutation{}, verr
 				}
@@ -428,21 +370,15 @@ func init() {
 	contactsCmd.AddCommand(contactsUpdateCmd)
 	contactsCmd.AddCommand(contactsDeleteCmd)
 
-	directoriesListCmd.Flags().IntVar(&dirOffset, "offset", 0, "result offset")
-	directoriesListCmd.Flags().IntVar(&dirLimit, "limit", 100, "page size")
-	directoriesListCmd.Flags().BoolVar(&dirAll, "all", false, "walk every page")
+	registerListFlags(directoriesListCmd)
 	directoriesCreateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "directory JSON file (- for stdin)")
 	directoriesUpdateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "directory JSON file (- for stdin)")
 
-	mailinglistsListCmd.Flags().IntVar(&dirOffset, "offset", 0, "result offset")
-	mailinglistsListCmd.Flags().IntVar(&dirLimit, "limit", 100, "page size")
-	mailinglistsListCmd.Flags().BoolVar(&dirAll, "all", false, "walk every page")
+	registerListFlags(mailinglistsListCmd)
 	mailinglistsCreateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "mailing list JSON file (- for stdin)")
 	mailinglistsUpdateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "mailing list JSON file (- for stdin)")
 
-	contactsListCmd.Flags().IntVar(&dirOffset, "offset", 0, "result offset")
-	contactsListCmd.Flags().IntVar(&dirLimit, "limit", 100, "page size")
-	contactsListCmd.Flags().BoolVar(&dirAll, "all", false, "walk every page")
+	registerListFlags(contactsListCmd)
 	contactsCreateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "contact JSON file (- for stdin)")
 	contactsUpdateCmd.Flags().StringVarP(&dirPayloadFile, "file", "f", "", "contact JSON file (- for stdin)")
 }

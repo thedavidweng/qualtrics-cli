@@ -47,7 +47,7 @@ scripts, and local agents.`,
 			cfgFile = os.Getenv("QUALTRICS_CONFIG")
 		}
 
-		cfg, _ := config.Load(cfgFile)
+		cfg, _ := loadConfig()
 
 		jsonMode = jsonMode || envBool("QUALTRICS_JSON")
 		pretty = pretty || envBool("QUALTRICS_PRETTY")
