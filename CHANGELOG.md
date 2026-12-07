@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.4...v0.2.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ci:** enforce agent entrypoint and reject no-op live tests ([#46](https://github.com/thedavidweng/qualtrics-cli/issues/46)) ([961bde2](https://github.com/thedavidweng/qualtrics-cli/commit/961bde28c9dfc6bca9f46d48e467d8793f6d8512))
+
 ## [0.2.4](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.3...v0.2.4) (2026-10-26)
 
 
