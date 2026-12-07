@@ -6,4 +6,4 @@
 - Use focused isolated tests when E2E cannot reach a failure; enumerate failures first. Avoid string-mirror, constant-mirror and trivial getter tests.
 - Coverage is diagnostic evidence, not a target to game.
 - Real Qualtrics tokens can return 403 `AuthZ_2.0`; run the client, envelope, pagination, safety and QSF tests offline. QSF fixtures must come from established knowledge (ADR 0006), not invented payloads.
-- Use `mise run test-live` only when an API-capable token is available. Normal `mise run check` must not depend on that token.
+- Keep `mise run check` independent of live credentials. A live run also needs an implemented endpoint test and an API-capable token.
