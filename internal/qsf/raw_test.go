@@ -17,7 +17,7 @@ const looseQSF = `{
     {"Element": "BL", "Payload": [
       null,
       {"ID": "BL_0", "Type": 0, "BlockElements": []},
-      {"ID": "BL_1", "Type": "Standard", "Description": "Main",
+      {"ID": "BL_1", "Type": "Standard", "type": "Trash", "Description": "Main",
        "BlockElements": [{"Type": "Question", "QuestionID": "QID1"}, 7, null]}
     ]},
     {"Element": "SQ", "PrimaryAttribute": "QID1", "Payload": {"QuestionID": "QID1"}}
