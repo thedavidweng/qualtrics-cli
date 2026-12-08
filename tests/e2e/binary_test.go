@@ -221,3 +221,115 @@ language: EN
 		t.Fatalf("unexpected summary: %+v", env)
 	}
 }
+
+func TestDefinitionsLikertAndMatrixOffline(t *testing.T) {
+	t.Setenv("QUALTRICS_TOKEN", "")
+	t.Setenv("QUALTRICS_LIVE_TOKEN", "")
+	tmp := t.TempDir()
+	input := filepath.Join(tmp, "survey.md")
+	output := filepath.Join(tmp, "survey.qsf")
+	spec := `---
+title: Library accessibility
+---
+
+# Visit
+
+## Rate the library? [likert]* @library
+scale: Low, Medium, High
+- Signs [LIB_SIGNS]
+- Lighting
+
+## Rate these layouts? [matrix] @layout
+scale: Low, High
+- Stacks
+- Study rooms
+
+## Tell us more? [mc]
+show-if: @library/1 Selected
+- Yes
+- No
+`
+	if err := os.WriteFile(input, []byte(spec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := runCLI(t, buildBinary(t), "definitions", "build", input, "-o", output)
+	if code != 0 {
+		t.Fatalf("offline QSF build exited %d: %s", code, stderr)
+	}
+	warned := slices.ContainsFunc(strings.Split(stderr, "\n"), func(line string) bool {
+		message := strings.ToLower(strings.TrimSpace(line))
+		return strings.HasPrefix(message, "warning:") && strings.Contains(message, "@library") &&
+			(strings.Contains(message, "expands") || strings.Contains(message, "ambigu") ||
+				strings.Contains(message, "first generated"))
+	})
+	if !warned {
+		t.Fatalf("expected a warning about the ambiguous Likert set reference, got %q", stderr)
+	}
+	raw, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		Display string
+	}
+	type question struct {
+		QuestionType  string
+		Selector      string
+		QuestionText  string
+		DataExportTag string
+		Choices       map[string]answer
+		Answers       map[string]answer
+		Validation    struct {
+			Settings struct {
+				ForceResponse string
+			}
+		}
+	}
+	var qsf struct {
+		SurveyElements []struct {
+			Element string
+			Payload json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(raw, &qsf); err != nil {
+		t.Fatal(err)
+	}
+	var questions []question
+	for _, element := range qsf.SurveyElements {
+		if element.Element != "SQ" {
+			continue
+		}
+		var q question
+		if err := json.Unmarshal(element.Payload, &q); err != nil {
+			t.Fatal(err)
+		}
+		questions = append(questions, q)
+	}
+	if len(questions) != 4 {
+		t.Fatalf("wanted two Likert questions, one matrix and one follow-up; got %d questions", len(questions))
+	}
+	for i, tag := range []string{"LIB_SIGNS", "library_2"} {
+		q := questions[i]
+		if q.QuestionType != "MC" || q.Selector != "SAVR" || q.DataExportTag != tag ||
+			q.Validation.Settings.ForceResponse != "ON" ||
+			!strings.Contains(q.QuestionText, "Rate the library?") ||
+			!strings.Contains(q.QuestionText, []string{"Signs", "Lighting"}[i]) ||
+			len(q.Choices) != 3 || q.Choices["1"].Display != "Low" ||
+			q.Choices["2"].Display != "Medium" || q.Choices["3"].Display != "High" {
+			t.Fatalf("invalid accessible row %d: %+v", i+1, q)
+		}
+	}
+	matrix := questions[2]
+	if matrix.QuestionType != "Matrix" || matrix.DataExportTag != "layout" ||
+		len(matrix.Choices) != 2 || matrix.Choices["1"].Display != "Stacks" ||
+		matrix.Choices["2"].Display != "Study rooms" || len(matrix.Answers) != 2 ||
+		matrix.Answers["1"].Display != "Low" || matrix.Answers["2"].Display != "High" {
+		t.Fatalf("ordinary matrix changed: %+v", matrix)
+	}
+	followup := questions[3]
+	if followup.QuestionType != "MC" || followup.Selector != "SAVR" ||
+		followup.QuestionText != "Tell us more?" || len(followup.Choices) != 2 ||
+		followup.Choices["1"].Display != "Yes" || followup.Choices["2"].Display != "No" {
+		t.Fatalf("expected the conditional follow-up question, got %+v", followup)
+	}
+}

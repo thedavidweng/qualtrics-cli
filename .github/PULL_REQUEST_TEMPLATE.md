@@ -8,12 +8,10 @@ Brief description of the changes.
 
 ## Test plan
 
-- [ ] `go test ./... -race` passes
-- [ ] `go vet ./...` clean
-- [ ] `gofumpt -extra -l` empty
-- [ ] `mise run check` passes
-- [ ] New/changed commands tested with `--json` output
-- [ ] Safety model respected (dry-run, confirm, read-only) *(if applicable)*
+Describe the user-facing behavior you verified and note any untested risk.
+
+- [ ] Changed commands were exercised in JSON mode, where applicable.
+- [ ] Changed mutations preserve dry-run, confirmation and read-only behavior.
 
 ## Related issues
 

@@ -13,7 +13,8 @@ postinstall = "hk install --mise"
 run = "go build ./..."
 
 [tasks.test]
-run = "go test ./..."
+# E2E builds the CLI in a child process, outside Go test cache tracking.
+run = "go test -count=1 ./..."
 
 [tasks.test-live]
 description = "Run live endpoint checks against the real Qualtrics API (requires a token with API access)"
