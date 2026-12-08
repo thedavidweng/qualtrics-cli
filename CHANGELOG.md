@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.5...v0.2.6) (2026-12-08)
+
+
+### Performance
+
+* **qsf:** zero-copy typed QSF summary and definition conversion ([#48](https://github.com/thedavidweng/qualtrics-cli/issues/48)) ([9f9c5b2](https://github.com/thedavidweng/qualtrics-cli/commit/9f9c5b284291c81c0cd73b9dd87e6d35b2655cea))
+
+
+### Refactoring
+
+* **cli:** decompose definitions, deduplicate helpers, stream extractZip ([#50](https://github.com/thedavidweng/qualtrics-cli/issues/50)) ([f6bce0e](https://github.com/thedavidweng/qualtrics-cli/commit/f6bce0ed5297ef4eb69da09ce4dbb6bc20231097))
+* **qsf:** decompose qsf.go god-file and optimize markdown parser ([#49](https://github.com/thedavidweng/qualtrics-cli/issues/49)) ([606b5a6](https://github.com/thedavidweng/qualtrics-cli/commit/606b5a6d08535f2669a7aa03534575926dd8597f))
+
 ## [0.2.5](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.4...v0.2.5) (2026-12-07)
 
 
