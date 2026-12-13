@@ -57,6 +57,7 @@ type apiErrorPayload struct {
 		Error      struct {
 			ErrorCode    string `json:"errorCode"`
 			ErrorMessage string `json:"errorMessage"`
+			RetryAfter   string `json:"retryAfter"`
 		} `json:"error"`
 		Notice string `json:"notice"`
 	} `json:"meta"`
@@ -89,15 +90,34 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result any) 
 		attempts = 1
 	}
 
+	return c.doWithRetry(ctx, attempts, func() (*http.Request, error) {
+		return c.newRequest(ctx, method, path, payload)
+	}, func(resp *http.Response) error {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
+		if err != nil {
+			return errors.New(errors.NetworkUnreachable, "failed to read response", errors.CatNetwork, true, err)
+		}
+		return decodeSuccess(raw, result)
+	})
+}
+
+// doWithRetry runs the shared retry/backoff/Retry-After loop used by both
+// JSON API calls and streaming downloads. build creates a fresh request per
+// attempt; onSuccess consumes the response body of a 2xx response.
+func (c *Client) doWithRetry(ctx context.Context, attempts int, build func() (*http.Request, error), onSuccess func(*http.Response) error) error {
 	var lastErr error
+	sleptRetryAfter := false
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, backoff(attempt, nil)); err != nil {
-				return err
+			if !sleptRetryAfter {
+				if err := sleepCtx(ctx, backoff(attempt, nil)); err != nil {
+					return err
+				}
 			}
+			sleptRetryAfter = false
 		}
 
-		req, err := c.newRequest(ctx, method, path, payload)
+		req, err := build()
 		if err != nil {
 			return err
 		}
@@ -108,15 +128,17 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result any) 
 			continue
 		}
 
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			err := onSuccess(resp)
+			_ = resp.Body.Close()
+			return err
+		}
+
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 		_ = resp.Body.Close()
 		if readErr != nil {
 			lastErr = errors.New(errors.NetworkUnreachable, "failed to read response", errors.CatNetwork, true, readErr)
 			continue
-		}
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return decodeSuccess(raw, result)
 		}
 
 		apiErr, retryAfter := mapStatus(resp.StatusCode, raw)
@@ -131,7 +153,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result any) 
 			if err := sleepCtx(ctx, retryAfter); err != nil {
 				return err
 			}
-			continue
+			sleptRetryAfter = true
 		}
 	}
 	return lastErr
@@ -195,7 +217,8 @@ func mapStatus(status int, raw []byte) (*errors.Error, time.Duration) {
 	case status == http.StatusForbidden && code == "AuthZ_2.0":
 		return errors.New(errors.APIAccessForbidden, "token is valid but this user/brand has no access to the API endpoint; enable the API feature and the user's API permission in Qualtrics", errors.CatAPI, false, nil), 0
 	case status == http.StatusTooManyRequests:
-		return errors.NewWithRetryAfter(errors.RateLimited, message, errors.CatNetwork, true, parseRetryAfter(raw), nil), parseRetryAfter(raw)
+		retryAfter := parseRetryAfterValue(payload.Meta.Error.RetryAfter)
+		return errors.NewWithRetryAfter(errors.RateLimited, message, errors.CatNetwork, true, retryAfter, nil), retryAfter
 	case status == http.StatusNotFound:
 		return errors.New(errors.ResourceNotFound, message, errors.CatAPI, false, nil), 0
 	case status == http.StatusBadRequest:
@@ -207,21 +230,6 @@ func mapStatus(status int, raw []byte) (*errors.Error, time.Duration) {
 	default:
 		return errors.New(errors.APIError, message, errors.CatAPI, false, nil), 0
 	}
-}
-
-func parseRetryAfter(raw []byte) time.Duration {
-	var payload struct {
-		Meta struct {
-			Error struct {
-				RetryAfter string `json:"retryAfter"`
-			} `json:"error"`
-		} `json:"meta"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return 0
-	}
-	v := strings.TrimSpace(payload.Meta.Error.RetryAfter)
-	return parseRetryAfterValue(v)
 }
 
 func parseRetryAfterValue(v string) time.Duration {

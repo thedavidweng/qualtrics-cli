@@ -10,22 +10,8 @@ type Directory struct {
 	Name        string `json:"name"`
 }
 
-type directoryListResponse struct {
-	Elements []Directory `json:"elements"`
-	NextPage string      `json:"nextPage"`
-}
-
 func (c *Client) ListDirectories(ctx context.Context, opts ListOptions) (Page[Directory], error) {
-	path := pathWithQuery("/directories", opts)
-	var out directoryListResponse
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
-		return Page[Directory]{}, err
-	}
-	next := -1
-	if out.NextPage != "" {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[Directory](ctx, c, pathWithQuery("/directories", opts), opts)
 }
 
 func (c *Client) GetDirectory(ctx context.Context, directoryID string) (Directory, error) {
@@ -58,22 +44,8 @@ type MailingList struct {
 	DirectoryID string `json:"directoryId"`
 }
 
-type mailingListResponse struct {
-	Elements []MailingList `json:"elements"`
-	NextPage string        `json:"nextPage"`
-}
-
 func (c *Client) ListMailingLists(ctx context.Context, directoryID string, opts ListOptions) (Page[MailingList], error) {
-	path := pathWithQuery("/directories/"+directoryID+"/mailinglists", opts)
-	var out mailingListResponse
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
-		return Page[MailingList]{}, err
-	}
-	next := -1
-	if out.NextPage != "" {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[MailingList](ctx, c, pathWithQuery("/directories/"+directoryID+"/mailinglists", opts), opts)
 }
 
 func (c *Client) GetMailingList(ctx context.Context, directoryID, mailingListID string) (MailingList, error) {
@@ -110,23 +82,9 @@ type Contact struct {
 	EmbeddedData map[string]any `json:"embeddedData"`
 }
 
-type contactListResponse struct {
-	Elements          []Contact `json:"elements"`
-	NextPage          string    `json:"nextPage"`
-	ContinuationToken string    `json:"continuationToken"`
-}
-
 func (c *Client) ListContacts(ctx context.Context, directoryID, mailingListID string, opts ListOptions) (Page[Contact], error) {
 	path := pathWithQuery("/directories/"+directoryID+"/mailinglists/"+mailingListID+"/contacts", opts)
-	var out contactListResponse
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
-		return Page[Contact]{}, err
-	}
-	next := -1
-	if out.NextPage != "" || out.ContinuationToken != "" {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[Contact](ctx, c, path, opts)
 }
 
 func (c *Client) GetContact(ctx context.Context, directoryID, mailingListID, contactID string) (Contact, error) {

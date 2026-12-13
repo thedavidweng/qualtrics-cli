@@ -73,3 +73,24 @@ func CollectAll[T any](ctx context.Context, fetch PageFetcher[T], pageSize int) 
 func Paginate[T any](ctx context.Context, fetch PageFetcher[T], pageSize int) ([]T, error) {
 	return CollectAll(ctx, fetch, pageSize)
 }
+
+type listResponse[T any] struct {
+	Elements          []T    `json:"elements"`
+	NextPage          string `json:"nextPage"`
+	ContinuationToken string `json:"continuationToken"`
+}
+
+// listPage fetches one page of a list endpoint and derives the next offset.
+// Qualtrics signals more pages via nextPage or a continuation token; survey
+// listings omit both, so a non-empty page is also treated as having more.
+func listPage[T any](ctx context.Context, c *Client, path string, opts ListOptions) (Page[T], error) {
+	var out listResponse[T]
+	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
+		return Page[T]{}, err
+	}
+	next := -1
+	if len(out.Elements) > 0 || out.NextPage != "" || out.ContinuationToken != "" {
+		next = opts.Offset + len(out.Elements)
+	}
+	return NewPage(out.Elements, len(out.Elements), next), nil
+}
