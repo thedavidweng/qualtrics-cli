@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.7](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.6...v0.2.7) (2026-12-13)
+
+
+### Refactoring
+
+* **qualtrics:** stream transfers, unify retry loop, dedupe pagination ([#54](https://github.com/thedavidweng/qualtrics-cli/issues/54)) ([c13ffce](https://github.com/thedavidweng/qualtrics-cli/commit/c13ffcee6ce6e142b6ca62f9abe2e08561e6010e))
+
 ## [0.2.6](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.5...v0.2.6) (2026-12-08)
 
 
