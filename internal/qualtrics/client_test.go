@@ -193,3 +193,15 @@ func TestMapsValidationAndNotFound(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkMapStatus429(b *testing.B) {
+	raw := []byte(`{"meta":{"httpStatus":"429 - Too Many Requests","requestId":"req-1","error":{"errorCode":"RATE_1","errorMessage":"slow down","retryAfter":"2"}}}`)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		apiErr, retryAfter := mapStatus(429, raw)
+		if apiErr == nil || retryAfter <= 0 {
+			b.Fatal("unexpected mapping")
+		}
+	}
+}

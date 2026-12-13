@@ -1,6 +1,7 @@
 package qualtrics
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"mime"
@@ -79,5 +80,38 @@ func TestUploadImportSendsMultipartFile(t *testing.T) {
 	}
 	if string(gotContent) != "ResponseId,Q1\nR_1,2\n" {
 		t.Fatalf("content = %q", gotContent)
+	}
+}
+
+func BenchmarkDownloadToWriter(b *testing.B) {
+	payload := make([]byte, 1<<20)
+	client := newTestClient(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Body:       io.NopCloser(bytes.NewReader(payload)),
+			Header:     http.Header{"Content-Disposition": []string{`attachment; filename="export.zip"`}},
+		}, nil
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := client.DownloadToWriter(context.Background(), "/responseexports/ES_1/file", io.Discard); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkUploadImportFromReader(b *testing.B) {
+	payload := make([]byte, 1<<20)
+	client := newTestClient(func(r *http.Request) (*http.Response, error) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		return testutil.JSONResponse(200, `{"result":null}`), nil
+	})
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := client.UploadImportFromReader(context.Background(), "ES_1", bytes.NewReader(payload), "responses.csv"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

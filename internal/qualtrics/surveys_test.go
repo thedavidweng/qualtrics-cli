@@ -33,7 +33,7 @@ func TestCollectAllWalksPages(t *testing.T) {
 		calls++
 		switch r.URL.Query().Get("offset") {
 		case "", "0":
-			return testutil.JSONResponse(200, `{"result":{"elements":[{"SurveyID":"SV_1"},{"SurveyID":"SV_2"}]}}`), nil
+			return testutil.JSONResponse(200, `{"result":{"elements":[{"SurveyID":"SV_1"},{"SurveyID":"SV_2"}],"nextPage":"https://pdx1.qualtrics.com/API/v3/surveys?offset=2"}}`), nil
 		default:
 			return testutil.JSONResponse(200, `{"result":{"elements":[]}}`), nil
 		}
@@ -57,7 +57,7 @@ func TestPaginateWalksPages(t *testing.T) {
 		calls++
 		switch r.URL.Query().Get("offset") {
 		case "", "0":
-			return testutil.JSONResponse(200, `{"result":{"elements":[{"SurveyID":"SV_1"},{"SurveyID":"SV_2"}]}}`), nil
+			return testutil.JSONResponse(200, `{"result":{"elements":[{"SurveyID":"SV_1"},{"SurveyID":"SV_2"}],"nextPage":"https://pdx1.qualtrics.com/API/v3/surveys?offset=2"}}`), nil
 		default:
 			return testutil.JSONResponse(200, `{"result":{"elements":[]}}`), nil
 		}

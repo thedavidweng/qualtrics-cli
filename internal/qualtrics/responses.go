@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
 
 	"github.com/thedavidweng/qualtrics-cli/internal/errors"
 )
@@ -61,49 +62,33 @@ func (c *Client) GetExport(ctx context.Context, progressID string) (ExportStatus
 	return out, nil
 }
 
-func (c *Client) Download(ctx context.Context, path string) (data []byte, filename string, err error) {
-	attempts := maxRetries + 1
-	var lastErr error
-	for attempt := range attempts {
-		if attempt > 0 {
-			if err := sleepCtx(ctx, backoff(attempt, nil)); err != nil {
-				return nil, "", err
-			}
+func (c *Client) DownloadToWriter(ctx context.Context, path string, w io.Writer) (filename string, err error) {
+	err = c.doWithRetry(ctx, maxRetries+1, func() (*http.Request, error) {
+		return c.newRequest(ctx, "GET", path, nil)
+	}, func(resp *http.Response) error {
+		filename = filenameFromDisposition(resp.Header.Get("Content-Disposition"))
+		if _, err := io.Copy(w, io.LimitReader(resp.Body, maxDownloadBody)); err != nil {
+			return errors.New(errors.NetworkUnreachable, "failed to read download", errors.CatNetwork, false, err)
 		}
-		req, err := c.newRequest(ctx, "GET", path, nil)
-		if err != nil {
-			return nil, "", err
-		}
-		resp, err := c.HTTP.Do(req)
-		if err != nil {
-			lastErr = errors.New(errors.NetworkUnreachable, "download failed", errors.CatNetwork, true, err)
-			continue
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBody))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			lastErr = errors.New(errors.NetworkUnreachable, "failed to read download", errors.CatNetwork, true, readErr)
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			apiErr, retryAfter := mapStatus(resp.StatusCode, raw)
-			if !apiErr.Retryable {
-				return nil, "", apiErr
-			}
-			lastErr = apiErr
-			if retryAfter == 0 {
-				retryAfter = parseRetryAfterValue(resp.Header.Get("Retry-After"))
-			}
-			if retryAfter > 0 {
-				if err := sleepCtx(ctx, retryAfter); err != nil {
-					return nil, "", err
-				}
-			}
-			continue
-		}
-		return raw, filenameFromDisposition(resp.Header.Get("Content-Disposition")), nil
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
-	return nil, "", lastErr
+	return filename, nil
+}
+
+func (c *Client) Download(ctx context.Context, path string) (data []byte, filename string, err error) {
+	var buf bytes.Buffer
+	filename, err = c.DownloadToWriter(ctx, path, &buf)
+	if err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), filename, nil
+}
+
+func (c *Client) DownloadExportToWriter(ctx context.Context, progressID string, w io.Writer) (filename string, err error) {
+	return c.DownloadToWriter(ctx, "/responseexports/"+progressID+"/file", w)
 }
 
 func (c *Client) DownloadExport(ctx context.Context, progressID string) (data []byte, filename string, err error) {
@@ -142,24 +127,28 @@ func (c *Client) GetImport(ctx context.Context, progressID string) (ImportStatus
 	return out, nil
 }
 
-func (c *Client) UploadImport(ctx context.Context, progressID string, content []byte, filename string) error {
-	var buf bytes.Buffer
-	w := multipart.NewWriter(&buf)
-	part, err := w.CreateFormFile("file", filename)
-	if err != nil {
-		return errors.New(errors.InternalError, "failed to build upload", errors.CatInternal, false, err)
-	}
-	if _, err := part.Write(content); err != nil {
-		return errors.New(errors.InternalError, "failed to build upload", errors.CatInternal, false, err)
-	}
-	if err := w.Close(); err != nil {
-		return errors.New(errors.InternalError, "failed to build upload", errors.CatInternal, false, err)
-	}
+func (c *Client) UploadImportFromReader(ctx context.Context, progressID string, r io.Reader, filename string) error {
+	pr, pw := io.Pipe()
+	w := multipart.NewWriter(pw)
+	go func() {
+		part, err := w.CreateFormFile("file", filename)
+		if err == nil {
+			_, err = io.Copy(part, r)
+		}
+		if err == nil {
+			err = w.Close()
+		}
+		_ = pw.CloseWithError(err)
+	}()
 
-	req, err := c.newRequest(ctx, "POST", "/responseimports/"+progressID+"/file", buf.Bytes())
+	url := c.BaseURL + "/responseimports/" + progressID + "/file"
+	req, err := http.NewRequestWithContext(ctx, "POST", url, pr)
 	if err != nil {
-		return err
+		return errors.New(errors.InternalError, "failed to build request", errors.CatInternal, false, err)
 	}
+	req.Header.Set("X-API-TOKEN", c.Token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.UserAgent)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 
 	resp, err := c.HTTP.Do(req)
@@ -173,4 +162,8 @@ func (c *Client) UploadImport(ctx context.Context, progressID string, content []
 		return apiErr
 	}
 	return nil
+}
+
+func (c *Client) UploadImport(ctx context.Context, progressID string, content []byte, filename string) error {
+	return c.UploadImportFromReader(ctx, progressID, bytes.NewReader(content), filename)
 }

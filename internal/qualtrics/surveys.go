@@ -21,15 +21,7 @@ type SurveyList struct {
 }
 
 func (c *Client) ListSurveys(ctx context.Context, opts ListOptions) (Page[Survey], error) {
-	var out SurveyList
-	if err := c.Do(ctx, "GET", pathWithQuery("/surveys", opts), nil, &out); err != nil {
-		return Page[Survey]{}, err
-	}
-	next := -1
-	if len(out.Elements) > 0 {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[Survey](ctx, c, pathWithQuery("/surveys", opts), opts)
 }
 
 func (c *Client) GetSurvey(ctx context.Context, surveyID string) (Survey, error) {

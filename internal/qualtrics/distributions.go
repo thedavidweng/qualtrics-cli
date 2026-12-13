@@ -17,11 +17,6 @@ type Distribution struct {
 	Description   string `json:"description"`
 }
 
-type distributionListResponse struct {
-	Elements []Distribution `json:"elements"`
-	NextPage string         `json:"nextPage"`
-}
-
 func (c *Client) ListDistributions(ctx context.Context, surveyID string, opts ListOptions) (Page[Distribution], error) {
 	q := opts.Query()
 	if surveyID != "" {
@@ -31,15 +26,7 @@ func (c *Client) ListDistributions(ctx context.Context, surveyID string, opts Li
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var out distributionListResponse
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
-		return Page[Distribution]{}, err
-	}
-	next := -1
-	if out.NextPage != "" {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[Distribution](ctx, c, path, opts)
 }
 
 func (c *Client) GetDistribution(ctx context.Context, distributionID, surveyID string) (Distribution, error) {
@@ -77,11 +64,6 @@ type DistributionLink struct {
 	ExternalDataRef string `json:"externalDataReference"`
 }
 
-type distributionLinkListResponse struct {
-	Elements []DistributionLink `json:"elements"`
-	NextPage string             `json:"nextPage"`
-}
-
 func (c *Client) ListDistributionLinks(ctx context.Context, distributionID, surveyID string, opts ListOptions) (Page[DistributionLink], error) {
 	q := opts.Query()
 	if surveyID != "" {
@@ -91,15 +73,7 @@ func (c *Client) ListDistributionLinks(ctx context.Context, distributionID, surv
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var out distributionLinkListResponse
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
-		return Page[DistributionLink]{}, err
-	}
-	next := -1
-	if out.NextPage != "" {
-		next = opts.Offset + len(out.Elements)
-	}
-	return NewPage(out.Elements, len(out.Elements), next), nil
+	return listPage[DistributionLink](ctx, c, path, opts)
 }
 
 func (c *Client) GetDistributionLink(ctx context.Context, distributionID, linkID string) (DistributionLink, error) {
