@@ -81,15 +81,16 @@ type listResponse[T any] struct {
 }
 
 // listPage fetches one page of a list endpoint and derives the next offset.
-// Qualtrics signals more pages via nextPage or a continuation token; survey
-// listings omit both, so a non-empty page is also treated as having more.
+// Qualtrics signals more pages via nextPage or a continuation token; for
+// endpoints that omit both, a full page (len == limit) is the only signal
+// that more results may follow, so a partial final page ends the listing.
 func listPage[T any](ctx context.Context, c *Client, path string, opts ListOptions) (Page[T], error) {
 	var out listResponse[T]
 	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
 		return Page[T]{}, err
 	}
 	next := -1
-	if len(out.Elements) > 0 || out.NextPage != "" || out.ContinuationToken != "" {
+	if out.NextPage != "" || out.ContinuationToken != "" || (opts.Limit > 0 && len(out.Elements) >= opts.Limit) {
 		next = opts.Offset + len(out.Elements)
 	}
 	return NewPage(out.Elements, len(out.Elements), next), nil
