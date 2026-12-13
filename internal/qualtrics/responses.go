@@ -68,7 +68,7 @@ func (c *Client) DownloadToWriter(ctx context.Context, path string, w io.Writer)
 	}, func(resp *http.Response) error {
 		filename = filenameFromDisposition(resp.Header.Get("Content-Disposition"))
 		if _, err := io.Copy(w, io.LimitReader(resp.Body, maxDownloadBody)); err != nil {
-			return errors.New(errors.NetworkUnreachable, "failed to read download", errors.CatNetwork, true, err)
+			return errors.New(errors.NetworkUnreachable, "failed to read download", errors.CatNetwork, false, err)
 		}
 		return nil
 	})

@@ -131,6 +131,13 @@ func (c *Client) doWithRetry(ctx context.Context, attempts int, build func() (*h
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			err := onSuccess(resp)
 			_ = resp.Body.Close()
+			if err == nil {
+				return nil
+			}
+			if qerr, ok := err.(*errors.Error); ok && qerr.Retryable {
+				lastErr = qerr
+				continue
+			}
 			return err
 		}
 
