@@ -35,7 +35,7 @@ func (c *Client) GetDistribution(ctx context.Context, distributionID, surveyID s
 		path += "?surveyId=" + url.QueryEscape(surveyID)
 	}
 	var out Distribution
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
+	if err := c.get(ctx, path, &out); err != nil {
 		return Distribution{}, err
 	}
 	return out, nil
@@ -43,14 +43,14 @@ func (c *Client) GetDistribution(ctx context.Context, distributionID, surveyID s
 
 func (c *Client) CreateDistribution(ctx context.Context, payload json.RawMessage) (Distribution, error) {
 	var out Distribution
-	if err := c.Do(ctx, "POST", "/distributions", payload, &out); err != nil {
+	if err := c.post(ctx, "/distributions", payload, &out); err != nil {
 		return Distribution{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) DeleteDistribution(ctx context.Context, distributionID string) error {
-	return c.Do(ctx, "DELETE", "/distributions/"+distributionID, nil, nil)
+	return c.delete(ctx, "/distributions/"+distributionID)
 }
 
 type DistributionLink struct {
@@ -78,7 +78,7 @@ func (c *Client) ListDistributionLinks(ctx context.Context, distributionID, surv
 
 func (c *Client) GetDistributionLink(ctx context.Context, distributionID, linkID string) (DistributionLink, error) {
 	var out DistributionLink
-	if err := c.Do(ctx, "GET", "/distributions/"+distributionID+"/links/"+linkID, nil, &out); err != nil {
+	if err := c.get(ctx, "/distributions/"+distributionID+"/links/"+linkID, &out); err != nil {
 		return DistributionLink{}, err
 	}
 	return out, nil
@@ -86,16 +86,16 @@ func (c *Client) GetDistributionLink(ctx context.Context, distributionID, linkID
 
 func (c *Client) CreateDistributionLinks(ctx context.Context, distributionID string, payload json.RawMessage) (any, error) {
 	var out any
-	if err := c.Do(ctx, "POST", "/distributions/"+distributionID+"/links", payload, &out); err != nil {
+	if err := c.post(ctx, "/distributions/"+distributionID+"/links", payload, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateDistributionLink(ctx context.Context, distributionID, linkID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/distributions/"+distributionID+"/links/"+linkID, payload, nil)
+	return c.put(ctx, "/distributions/"+distributionID+"/links/"+linkID, payload)
 }
 
 func (c *Client) DeleteDistributionLink(ctx context.Context, distributionID, linkID string) error {
-	return c.Do(ctx, "DELETE", "/distributions/"+distributionID+"/links/"+linkID, nil, nil)
+	return c.delete(ctx, "/distributions/"+distributionID+"/links/"+linkID)
 }

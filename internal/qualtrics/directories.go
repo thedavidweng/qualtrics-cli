@@ -16,7 +16,7 @@ func (c *Client) ListDirectories(ctx context.Context, opts ListOptions) (Page[Di
 
 func (c *Client) GetDirectory(ctx context.Context, directoryID string) (Directory, error) {
 	var out Directory
-	if err := c.Do(ctx, "GET", "/directories/"+directoryID, nil, &out); err != nil {
+	if err := c.get(ctx, "/directories/"+directoryID, &out); err != nil {
 		return Directory{}, err
 	}
 	return out, nil
@@ -24,18 +24,18 @@ func (c *Client) GetDirectory(ctx context.Context, directoryID string) (Director
 
 func (c *Client) CreateDirectory(ctx context.Context, payload json.RawMessage) (Directory, error) {
 	var out Directory
-	if err := c.Do(ctx, "POST", "/directories", payload, &out); err != nil {
+	if err := c.post(ctx, "/directories", payload, &out); err != nil {
 		return Directory{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateDirectory(ctx context.Context, directoryID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/directories/"+directoryID, payload, nil)
+	return c.put(ctx, "/directories/"+directoryID, payload)
 }
 
 func (c *Client) DeleteDirectory(ctx context.Context, directoryID string) error {
-	return c.Do(ctx, "DELETE", "/directories/"+directoryID, nil, nil)
+	return c.delete(ctx, "/directories/"+directoryID)
 }
 
 type MailingList struct {
@@ -50,7 +50,7 @@ func (c *Client) ListMailingLists(ctx context.Context, directoryID string, opts 
 
 func (c *Client) GetMailingList(ctx context.Context, directoryID, mailingListID string) (MailingList, error) {
 	var out MailingList
-	if err := c.Do(ctx, "GET", "/directories/"+directoryID+"/mailinglists/"+mailingListID, nil, &out); err != nil {
+	if err := c.get(ctx, "/directories/"+directoryID+"/mailinglists/"+mailingListID, &out); err != nil {
 		return MailingList{}, err
 	}
 	return out, nil
@@ -58,18 +58,18 @@ func (c *Client) GetMailingList(ctx context.Context, directoryID, mailingListID 
 
 func (c *Client) CreateMailingList(ctx context.Context, directoryID string, payload json.RawMessage) (MailingList, error) {
 	var out MailingList
-	if err := c.Do(ctx, "POST", "/directories/"+directoryID+"/mailinglists", payload, &out); err != nil {
+	if err := c.post(ctx, "/directories/"+directoryID+"/mailinglists", payload, &out); err != nil {
 		return MailingList{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateMailingList(ctx context.Context, directoryID, mailingListID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/directories/"+directoryID+"/mailinglists/"+mailingListID, payload, nil)
+	return c.put(ctx, "/directories/"+directoryID+"/mailinglists/"+mailingListID, payload)
 }
 
 func (c *Client) DeleteMailingList(ctx context.Context, directoryID, mailingListID string) error {
-	return c.Do(ctx, "DELETE", "/directories/"+directoryID+"/mailinglists/"+mailingListID, nil, nil)
+	return c.delete(ctx, "/directories/"+directoryID+"/mailinglists/"+mailingListID)
 }
 
 type Contact struct {
@@ -90,7 +90,7 @@ func (c *Client) ListContacts(ctx context.Context, directoryID, mailingListID st
 func (c *Client) GetContact(ctx context.Context, directoryID, mailingListID, contactID string) (Contact, error) {
 	var out Contact
 	path := "/directories/" + directoryID + "/mailinglists/" + mailingListID + "/contacts/" + contactID
-	if err := c.Do(ctx, "GET", path, nil, &out); err != nil {
+	if err := c.get(ctx, path, &out); err != nil {
 		return Contact{}, err
 	}
 	return out, nil
@@ -99,7 +99,7 @@ func (c *Client) GetContact(ctx context.Context, directoryID, mailingListID, con
 func (c *Client) CreateContact(ctx context.Context, directoryID, mailingListID string, payload json.RawMessage) (Contact, error) {
 	var out Contact
 	path := "/directories/" + directoryID + "/mailinglists/" + mailingListID + "/contacts"
-	if err := c.Do(ctx, "POST", path, payload, &out); err != nil {
+	if err := c.post(ctx, path, payload, &out); err != nil {
 		return Contact{}, err
 	}
 	return out, nil
@@ -107,10 +107,10 @@ func (c *Client) CreateContact(ctx context.Context, directoryID, mailingListID s
 
 func (c *Client) UpdateContact(ctx context.Context, directoryID, mailingListID, contactID string, payload json.RawMessage) error {
 	path := "/directories/" + directoryID + "/mailinglists/" + mailingListID + "/contacts/" + contactID
-	return c.Do(ctx, "PUT", path, payload, nil)
+	return c.put(ctx, path, payload)
 }
 
 func (c *Client) DeleteContact(ctx context.Context, directoryID, mailingListID, contactID string) error {
 	path := "/directories/" + directoryID + "/mailinglists/" + mailingListID + "/contacts/" + contactID
-	return c.Do(ctx, "DELETE", path, nil, nil)
+	return c.delete(ctx, path)
 }

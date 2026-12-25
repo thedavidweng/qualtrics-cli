@@ -48,7 +48,7 @@ type ImportStatus = Job
 
 func (c *Client) StartExport(ctx context.Context, req *ExportRequest) (ExportStart, error) {
 	var out ExportStart
-	if err := c.Do(ctx, "POST", "/responseexports", req, &out); err != nil {
+	if err := c.post(ctx, "/responseexports", req, &out); err != nil {
 		return ExportStart{}, err
 	}
 	return out, nil
@@ -56,7 +56,7 @@ func (c *Client) StartExport(ctx context.Context, req *ExportRequest) (ExportSta
 
 func (c *Client) GetExport(ctx context.Context, progressID string) (ExportStatus, error) {
 	var out ExportStatus
-	if err := c.Do(ctx, "GET", "/responseexports/"+progressID, nil, &out); err != nil {
+	if err := c.get(ctx, "/responseexports/"+progressID, &out); err != nil {
 		return ExportStatus{}, err
 	}
 	return out, nil
@@ -113,7 +113,7 @@ type ImportStart struct {
 func (c *Client) StartImport(ctx context.Context, surveyID string) (ImportStart, error) {
 	var out ImportStart
 	req := map[string]string{"surveyId": surveyID}
-	if err := c.Do(ctx, "POST", "/responseimports", req, &out); err != nil {
+	if err := c.post(ctx, "/responseimports", req, &out); err != nil {
 		return ImportStart{}, err
 	}
 	return out, nil
@@ -121,7 +121,7 @@ func (c *Client) StartImport(ctx context.Context, surveyID string) (ImportStart,
 
 func (c *Client) GetImport(ctx context.Context, progressID string) (ImportStatus, error) {
 	var out ImportStatus
-	if err := c.Do(ctx, "GET", "/responseimports/"+progressID, nil, &out); err != nil {
+	if err := c.get(ctx, "/responseimports/"+progressID, &out); err != nil {
 		return ImportStatus{}, err
 	}
 	return out, nil
