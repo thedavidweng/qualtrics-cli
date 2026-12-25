@@ -1,8 +1,6 @@
 package qsf
 
 import (
-	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -43,6 +41,10 @@ func joinBody(lines []string) string {
 }
 
 func buildLanguageDict(q *QuestionSpec) map[string]any {
+	if len(q.TextTranslations) == 0 && len(q.ScaleTranslations) == 0 &&
+		len(q.ChoiceTranslations) == 0 && len(q.RowTranslations) == 0 {
+		return nil
+	}
 	allLangs := make(map[string]bool, len(q.TextTranslations)+len(q.ScaleTranslations)+len(q.ChoiceTranslations)+len(q.RowTranslations))
 	for l := range q.TextTranslations {
 		allLangs[l] = true
@@ -68,7 +70,7 @@ func buildLanguageDict(q *QuestionSpec) map[string]any {
 				choicesMap := make(map[string]any, len(q.Rows))
 				for i := 0; i < len(q.Rows); i++ {
 					if t, ok := rowTrans[i+1]; ok {
-						choicesMap[strconv.Itoa(i+1)] = map[string]any{"Display": t}
+						choicesMap[emitItoa(i+1)] = map[string]any{"Display": t}
 					}
 				}
 				entry["Choices"] = choicesMap
@@ -76,7 +78,7 @@ func buildLanguageDict(q *QuestionSpec) map[string]any {
 			if scaleTrans, ok := q.ScaleTranslations[lang]; ok && len(scaleTrans) > 0 {
 				answersMap := make(map[string]any, len(scaleTrans))
 				for i, s := range scaleTrans {
-					answersMap[strconv.Itoa(i+1)] = map[string]any{"Display": s}
+					answersMap[emitItoa(i+1)] = map[string]any{"Display": s}
 				}
 				entry["Answers"] = answersMap
 			}
@@ -85,7 +87,7 @@ func buildLanguageDict(q *QuestionSpec) map[string]any {
 				choicesMap := make(map[string]any, len(q.Choices))
 				for i := 0; i < len(q.Choices); i++ {
 					if t, ok := choiceTrans[i+1]; ok {
-						choicesMap[strconv.Itoa(i+1)] = map[string]any{"Display": t}
+						choicesMap[emitItoa(i+1)] = map[string]any{"Display": t}
 					}
 				}
 				entry["Choices"] = choicesMap
@@ -98,26 +100,22 @@ func buildLanguageDict(q *QuestionSpec) map[string]any {
 	return result
 }
 
-func buildValidation(q *QuestionSpec, qt string) map[string]any {
+func emitValidation(q *QuestionSpec, qt string, shared *emitShared) map[string]any {
 	if qt == "DB" {
-		return map[string]any{"Settings": map[string]any{"Type": "None"}}
+		return shared.validationDB
 	}
-	force := "OFF"
 	if q.Required {
-		force = "ON"
+		return shared.validationOn
 	}
-	return map[string]any{"Settings": map[string]any{
-		"ForceResponse":     force,
-		"ForceResponseType": "ON",
-		"Type":              "None",
-	}}
+	return shared.validationOff
 }
 
-func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicCondition) map[string]any {
-	qid := fmt.Sprintf("QID%d", qidNum)
+func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *LogicCondition, shared *emitShared) map[string]any {
+	qidNum := t.qidNum
+	qid := t.qid
 	tag := q.Label
 	if tag == "" {
-		tag = fmt.Sprintf("Q%d", qidNum)
+		tag = "Q" + emitItoa(qidNum)
 	}
 
 	ti, ok := questionTypes[q.Type]
@@ -140,48 +138,54 @@ func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicC
 	langDict := buildLanguageDict(q)
 	var langVal any = langDict
 	if len(langDict) == 0 {
-		langVal = []any{}
+		langVal = shared.emptyList
 	}
 
 	payload := make(map[string]any, 20)
-	payload["QuestionText"] = qText
-	payload["DataExportTag"] = tag
-	payload["QuestionType"] = ti.qt
-	payload["Selector"] = ti.sel
-	payload["DataVisibility"] = map[string]any{"Private": false, "Hidden": false}
-	payload["Configuration"] = map[string]any{"QuestionDescriptionOption": "UseText"}
-	payload["QuestionDescription"] = qDesc
-	payload["Validation"] = buildValidation(q, ti.qt)
+	payload["QuestionText"] = emitBox(shared, qText)
+	payload["DataExportTag"] = emitBox(shared, tag)
+	payload["QuestionType"] = emitBox(shared, ti.qt)
+	payload["Selector"] = emitBox(shared, ti.sel)
+	payload["DataVisibility"] = shared.dataVisibility
+	payload["Configuration"] = shared.configUseText
+	payload["QuestionDescription"] = emitBox(shared, qDesc)
+	payload["Validation"] = emitValidation(q, ti.qt, shared)
 	payload["Language"] = langVal
 	payload["NextChoiceId"] = 1
 	payload["NextAnswerId"] = 1
 
 	if ti.sub != "" {
-		payload["SubSelector"] = ti.sub
+		payload["SubSelector"] = emitBox(shared, ti.sub)
 	}
 
 	if ti.qt == "MC" || ti.qt == "RO" {
 		if q.CarryFrom != "" {
-			payload["Choices"] = []any{}
-			payload["ChoiceOrder"] = []any{}
+			payload["Choices"] = shared.emptyList
+			payload["ChoiceOrder"] = shared.emptyList
 			payload["NextChoiceId"] = 1
 			payload["DynamicChoices"] = map[string]any{
 				"DynamicType": "ChoiceGroup",
-				"Locator":     fmt.Sprintf("q://%s/ChoiceGroup/SelectedChoices", q.CarryFrom),
+				"Locator":     "q://" + q.CarryFrom + "/ChoiceGroup/SelectedChoices",
 				"Type":        "Dynamic",
 			}
-			payload["DynamicChoicesData"] = []any{}
+			payload["DynamicChoicesData"] = shared.emptyList
 		} else {
 			choiceDict := make(map[string]any, len(q.Choices))
 			choiceOrder := make([]string, len(q.Choices))
 			for i, c := range q.Choices {
-				key := strconv.Itoa(i + 1)
-				entry := map[string]any{"Display": c}
-				if q.TextEntryChoices[i+1] {
-					entry["TextEntry"] = "true"
-				}
-				if q.ExclusiveChoices[i+1] {
-					entry["ExclusiveAnswer"] = true
+				key := emitItoa(i + 1)
+				var entry map[string]any
+				textEntry := q.TextEntryChoices[i+1]
+				exclusive := q.ExclusiveChoices[i+1]
+				switch {
+				case textEntry && exclusive:
+					entry = map[string]any{"Display": emitBox(shared, c), "TextEntry": "true", "ExclusiveAnswer": true}
+				case textEntry:
+					entry = map[string]any{"Display": emitBox(shared, c), "TextEntry": "true"}
+				case exclusive:
+					entry = map[string]any{"Display": emitBox(shared, c), "ExclusiveAnswer": true}
+				default:
+					entry = map[string]any{"Display": emitBox(shared, c)}
 				}
 				choiceDict[key] = entry
 				choiceOrder[i] = key
@@ -189,22 +193,24 @@ func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicC
 			payload["Choices"] = choiceDict
 			payload["ChoiceOrder"] = choiceOrder
 			payload["NextChoiceId"] = len(q.Choices) + 1
-			payload["DynamicChoicesData"] = []any{}
+			payload["DynamicChoicesData"] = shared.emptyList
 		}
 	}
 
 	if ti.qt == "TE" {
-		payload["SearchSource"] = map[string]any{"AllowFreeResponse": "false"}
+		payload["SearchSource"] = shared.searchSource
 	}
 
 	if ti.qt == "Matrix" {
 		choices := make(map[string]any, len(q.Rows))
 		choiceOrder := make([]string, len(q.Rows))
 		for i, r := range q.Rows {
-			key := strconv.Itoa(i + 1)
-			entry := map[string]any{"Display": r, "ExclusiveAnswer": false}
+			key := emitItoa(i + 1)
+			var entry map[string]any
 			if q.ExclusiveChoices[i+1] {
-				entry["ExclusiveAnswer"] = true
+				entry = map[string]any{"Display": emitBox(shared, r), "ExclusiveAnswer": true}
+			} else {
+				entry = map[string]any{"Display": emitBox(shared, r), "ExclusiveAnswer": false}
 			}
 			choices[key] = entry
 			choiceOrder[i] = key
@@ -213,8 +219,8 @@ func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicC
 		answers := make(map[string]any, len(q.Scale))
 		answerOrder := make([]string, len(q.Scale))
 		for i, s := range q.Scale {
-			key := strconv.Itoa(i + 1)
-			answers[key] = map[string]any{"Display": s}
+			key := emitItoa(i + 1)
+			answers[key] = map[string]any{"Display": emitBox(shared, s)}
 			answerOrder[i] = key
 		}
 
@@ -225,16 +231,9 @@ func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicC
 		payload["AnswerOrder"] = answerOrder
 		payload["NextChoiceId"] = len(q.Rows) + 1
 		payload["NextAnswerId"] = len(q.Scale) + 1
-		payload["GradingData"] = []any{}
+		payload["GradingData"] = shared.emptyList
 		payload["ChoiceDataExportTags"] = false
-		payload["Configuration"] = map[string]any{
-			"QuestionDescriptionOption": "UseText",
-			"TextPosition":              "inline",
-			"ChoiceColumnWidth":         40,
-			"RepeatHeaders":             "none",
-			"WhiteSpace":                "OFF",
-			"MobileFirst":               true,
-		}
+		payload["Configuration"] = shared.matrixConfig
 	}
 
 	effectiveDL := q.DisplayLogic
@@ -245,19 +244,19 @@ func buildQuestionPayload(q *QuestionSpec, qidNum int, blockDisplayLogic *LogicC
 		payload["DisplayLogic"] = buildDisplayLogic(effectiveDL)
 	}
 
-	payload["QuestionID"] = qid
+	payload["QuestionID"] = emitBox(shared, qid)
 
 	if len(q.RecodeValues) > 0 {
 		recodes := make(map[string]string, len(q.RecodeValues))
 		for k, v := range q.RecodeValues {
-			recodes[strconv.Itoa(k)] = v
+			recodes[emitItoa(k)] = v
 		}
 		payload["RecodeValues"] = recodes
 	}
 	if len(q.VariableNames) > 0 {
 		varnames := make(map[string]string, len(q.VariableNames))
 		for k, v := range q.VariableNames {
-			varnames[strconv.Itoa(k)] = v
+			varnames[emitItoa(k)] = v
 		}
 		payload["VariableNaming"] = varnames
 	}
