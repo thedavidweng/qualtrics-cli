@@ -16,19 +16,12 @@ type DefinitionOutput struct {
 }
 
 func ConvertQSFToDefinition(data []byte) ([]byte, error) {
-	doc, err := parseQSFDocument(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse QSF JSON: %w", err)
-	}
-
-	entry := doc.entry()
-
 	blocksMap := make(map[string]json.RawMessage)
 	questionsMap := make(map[string]json.RawMessage)
 	var flowRaw json.RawMessage
 	var optionsRaw json.RawMessage
 
-	doc.eachElement(func(el qsfElement) bool {
+	entry, err := scanQSFDocument(data, func(el qsfElement) bool {
 		switch el.element {
 		case "BL":
 			scanItems(el.payload, func(rawBlock []byte) bool {
@@ -64,6 +57,9 @@ func ConvertQSFToDefinition(data []byte) ([]byte, error) {
 		}
 		return true
 	})
+	if err != nil {
+		return nil, fmt.Errorf("parse QSF JSON: %w", err)
+	}
 
 	return scanFormatDefinition(entry, blocksMap, questionsMap, flowRaw, optionsRaw), nil
 }

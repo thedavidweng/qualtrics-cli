@@ -1,15 +1,12 @@
 package qsf
 
-// qsfDocument is the typed, zero-copy view of a QSF file: the survey entry
-// and every element payload stay as raw slices of the input and are decoded
-// only when needed. Lookups use exact, case-sensitive keys, matching the
-// earlier map-based parser: fields are read only by their exact key,
-// non-string values read as "", and null or non-object entries are skipped
-// instead of rejecting the document.
-type qsfDocument struct {
-	surveyEntry    []byte
-	surveyElements []byte
-}
+// The raw QSF view is a streaming, zero-copy scan of the document: the root
+// object is walked exactly once, SurveyElements entries stream through a
+// callback while their payload bytes are being validated, and every payload
+// stays a slice of the input instead of a decoded map. Lookups use exact,
+// case-sensitive keys, matching the earlier map-based parser: fields are read
+// only by their exact key, non-string values read as "", and null or
+// non-object entries are skipped instead of rejecting the document.
 
 type qsfElement struct {
 	element        string
@@ -29,42 +26,116 @@ type qsfSurveyEntry struct {
 	SurveyLanguage string
 }
 
-func parseQSFDocument(data []byte) (*qsfDocument, error) {
-	doc := &qsfDocument{}
-	if !scanFields(data, func(key, val []byte) bool {
-		switch {
-		case scanKeyEqual(key, "SurveyEntry"):
-			doc.surveyEntry = val
-		case scanKeyEqual(key, "SurveyElements"):
-			doc.surveyElements = val
-		}
-		return true
-	}) {
-		return nil, errScanInvalidJSON
+// scanQSFDocument validates data as one JSON document in a single pass,
+// streaming every object entry of SurveyElements through fn as it is
+// scanned. fn returning false stops iteration; because the scan validates as
+// it goes, stopping early leaves the document tail unvalidated, so consumers
+// should iterate to completion. The survey entry is extracted inline.
+func scanQSFDocument(data []byte, fn func(el qsfElement) bool) (qsfSurveyEntry, error) {
+	var entry qsfSurveyEntry
+	i := scanWS(data, 0)
+	if i >= len(data) || data[i] != '{' {
+		return entry, errScanInvalidJSON
 	}
-	return doc, nil
+	i = scanWS(data, i+1)
+	if i < len(data) && data[i] == '}' {
+		if scanWS(data, i+1) != len(data) {
+			return entry, errScanInvalidJSON
+		}
+		return entry, nil
+	}
+	for {
+		i = scanWS(data, i)
+		if i >= len(data) || data[i] != '"' {
+			return entry, errScanInvalidJSON
+		}
+		keyEnd := scanStringEnd(data, i)
+		if keyEnd < 0 {
+			return entry, errScanInvalidJSON
+		}
+		key := data[i+1 : keyEnd-1]
+		i = scanWS(data, keyEnd)
+		if i >= len(data) || data[i] != ':' {
+			return entry, errScanInvalidJSON
+		}
+		i = scanWS(data, i+1)
+		switch {
+		case scanKeyEqual(key, "SurveyElements") && i < len(data) && data[i] == '[':
+			var err error
+			i, err = scanElementsStream(data, i, fn)
+			if err != nil {
+				return entry, err
+			}
+		default:
+			ve := scanValueEnd(data, i)
+			if ve < 0 {
+				return entry, errScanInvalidJSON
+			}
+			if scanKeyEqual(key, "SurveyEntry") {
+				entry = scanSurveyEntry(data[i:ve])
+			}
+			i = ve
+		}
+		i = scanWS(data, i)
+		if i >= len(data) {
+			return entry, errScanInvalidJSON
+		}
+		if data[i] == ',' {
+			i++
+			continue
+		}
+		if data[i] != '}' || scanWS(data, i+1) != len(data) {
+			return entry, errScanInvalidJSON
+		}
+		return entry, nil
+	}
 }
 
-func (doc *qsfDocument) entry() qsfSurveyEntry {
-	var entry qsfSurveyEntry
-	scanFields(doc.surveyEntry, func(key, val []byte) bool {
-		s, _ := scanStr(val)
-		switch {
-		case scanKeyEqual(key, "SurveyID"):
-			entry.SurveyID = s
-		case scanKeyEqual(key, "SurveyName"):
-			entry.SurveyName = s
-		case scanKeyEqual(key, "SurveyLanguage"):
-			entry.SurveyLanguage = s
+// scanElementsStream iterates the array starting at data[i] in one pass,
+// extracting each object entry's envelope with the same scan that validates
+// it and skipping null and non-object entries. It returns the index just past
+// the closing bracket.
+func scanElementsStream(data []byte, i int, fn func(el qsfElement) bool) (int, error) {
+	i = scanWS(data, i+1)
+	if i < len(data) && data[i] == ']' {
+		return i + 1, nil
+	}
+	for {
+		i = scanWS(data, i)
+		var end int
+		if i < len(data) && data[i] == '{' {
+			el, e, ok := scanElementHeaderAt(data, i)
+			if !ok {
+				return -1, errScanInvalidJSON
+			}
+			end = e
+			if !fn(el) {
+				return end, nil
+			}
+		} else {
+			end = scanValueEnd(data, i)
+			if end < 0 {
+				return -1, errScanInvalidJSON
+			}
 		}
-		return true
-	})
-	return entry
+		i = scanWS(data, end)
+		if i >= len(data) {
+			return -1, errScanInvalidJSON
+		}
+		if data[i] == ',' {
+			i++
+			continue
+		}
+		if data[i] != ']' {
+			return -1, errScanInvalidJSON
+		}
+		return i + 1, nil
+	}
 }
 
 // scanElementHeaderAt extracts the envelope fields of the object starting at
-// d[start] in the same single pass that locates its end, which it returns just
-// past the closing brace. It reports false when the object is malformed.
+// d[start] in the same single pass that validates it and locates its end,
+// which it returns just past the closing brace.
 func scanElementHeaderAt(d []byte, start int) (qsfElement, int, bool) {
 	var el qsfElement
 	i := scanWS(d, start+1)
@@ -115,45 +186,21 @@ func scanElementHeaderAt(d []byte, start int) (qsfElement, int, bool) {
 	}
 }
 
-// eachElement lazily iterates the object entries of SurveyElements in a
-// single pass, skipping null and non-object entries. fn returning false stops
-// iteration. The input is already validated by parseQSFDocument, so malformed
-// entries cannot occur here; scan failures simply end iteration.
-func (doc *qsfDocument) eachElement(fn func(el qsfElement) bool) {
-	arr := doc.surveyElements
-	if arr == nil {
-		return
-	}
-	i := scanWS(arr, 0)
-	if i >= len(arr) || arr[i] != '[' {
-		return
-	}
-	i = scanWS(arr, i+1)
-	if i < len(arr) && arr[i] == ']' {
-		return
-	}
-	for {
-		i = scanWS(arr, i)
-		var end int
-		if i < len(arr) && arr[i] == '{' {
-			el, e, ok := scanElementHeaderAt(arr, i)
-			if !ok {
-				return
-			}
-			end = e
-			if !fn(el) {
-				return
-			}
-		} else {
-			end = scanValueEnd(arr, i)
-			if end < 0 {
-				return
-			}
+// scanSurveyEntry extracts the entry fields of an already-validated object
+// slice, reading only exact keys and treating non-string values as "".
+func scanSurveyEntry(obj []byte) qsfSurveyEntry {
+	var entry qsfSurveyEntry
+	scanFields(obj, func(key, val []byte) bool {
+		s, _ := scanStr(val)
+		switch {
+		case scanKeyEqual(key, "SurveyID"):
+			entry.SurveyID = s
+		case scanKeyEqual(key, "SurveyName"):
+			entry.SurveyName = s
+		case scanKeyEqual(key, "SurveyLanguage"):
+			entry.SurveyLanguage = s
 		}
-		i = scanWS(arr, end)
-		if i >= len(arr) || arr[i] != ',' {
-			return
-		}
-		i++
-	}
+		return true
+	})
+	return entry
 }

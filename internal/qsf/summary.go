@@ -22,18 +22,12 @@ type BlockSummary struct {
 }
 
 func SummarizeQSF(data []byte) (*SummaryInfo, error) {
-	doc, err := parseQSFDocument(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse QSF JSON: %w", err)
-	}
-
-	entry := doc.entry()
 	elementCounts := make(map[string]int)
 
 	var blocks []BlockSummary
 	totalQ := 0
 
-	doc.eachElement(func(el qsfElement) bool {
+	entry, err := scanQSFDocument(data, func(el qsfElement) bool {
 		elementCounts[el.element]++
 
 		switch el.element {
@@ -86,6 +80,9 @@ func SummarizeQSF(data []byte) (*SummaryInfo, error) {
 		}
 		return true
 	})
+	if err != nil {
+		return nil, fmt.Errorf("parse QSF JSON: %w", err)
+	}
 
 	return &SummaryInfo{
 		SurveyID:    entry.SurveyID,

@@ -1,7 +1,9 @@
 package qsf
 
 import (
+	"bytes"
 	"encoding/json"
+	"math/rand"
 	"testing"
 )
 
@@ -23,7 +25,7 @@ func TestScanValueEndValidates(t *testing.T) {
 		{`{"a": 1} trailing`, false},
 	}
 	for _, tc := range cases {
-		_, err := scanDoc([]byte(tc.in))
+		err := scanDoc([]byte(tc.in))
 		if tc.valid != (err == nil) {
 			t.Errorf("scanDoc(%q): valid=%v err=%v", tc.in, tc.valid, err)
 		}
@@ -87,18 +89,39 @@ func TestScanStrDecodes(t *testing.T) {
 }
 
 func TestScanZeroCopyRoundTrip(t *testing.T) {
-	// Scanner slices must alias the input exactly so payloads never copy.
-	input := []byte(`{"SurveyEntry": {"SurveyID": "SV_x"}, "SurveyElements": []}`)
-	doc, err := parseQSFDocument(input)
+	input := []byte(`{"SurveyEntry": {"SurveyID": "SV_x"}, "SurveyElements": [{"Element": "SQ", "Payload": {"QuestionID": "QID1"}}]}`)
+	var payloads [][]byte
+	entry, err := scanQSFDocument(input, func(el qsfElement) bool {
+		payloads = append(payloads, el.payload)
+		return true
+	})
 	if err != nil {
-		t.Fatalf("parseQSFDocument: %v", err)
+		t.Fatalf("scanQSFDocument: %v", err)
 	}
-	if len(doc.surveyEntry) == 0 {
-		t.Fatal("SurveyEntry not located")
+	if entry.SurveyID != "SV_x" {
+		t.Fatalf("entry: %+v", entry)
 	}
-	in := json.RawMessage(doc.surveyEntry)
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(in, &obj); err != nil {
-		t.Fatalf("SurveyEntry slice not valid JSON: %v", err)
+	if len(payloads) != 1 || string(payloads[0]) != `{"QuestionID": "QID1"}` {
+		t.Fatalf("payloads: %q", payloads)
+	}
+	// Payload slices must alias the input exactly so payloads never copy.
+	if len(payloads) == 1 && &payloads[0][0] != &input[bytes.Index(input, payloads[0])] {
+		t.Fatal("payload slice does not alias input")
+	}
+}
+
+func TestScanDocMatchesJSONValid(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	alphabet := []byte(`{}[]",:\0123456789truefalsn` + " \t\n")
+	for iter := 0; iter < 100000; iter++ {
+		n := r.Intn(14) + 1
+		buf := make([]byte, n)
+		for i := range buf {
+			buf[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		err := scanDoc(buf)
+		if (err == nil) != json.Valid(buf) {
+			t.Fatalf("mismatch on %q: scan=%v json.Valid=%v", buf, err == nil, json.Valid(buf))
+		}
 	}
 }

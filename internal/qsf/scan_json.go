@@ -2,6 +2,7 @@ package qsf
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -39,10 +40,50 @@ func scanStringEnd(d []byte, i int) int {
 			n++
 		}
 		if n%2 == 0 {
+			if !scanValidStringContent(d[i+1 : p]) {
+				return -1
+			}
 			return p + 1
 		}
 		j = p + 1
 	}
+}
+
+// scanValidStringContent validates raw string content the way encoding/json
+// does: no unescaped control characters and only valid escape sequences.
+func scanValidStringContent(c []byte) bool {
+	for len(c) > 0 {
+		k := bytes.IndexByte(c, '\\')
+		seg := c
+		if k >= 0 {
+			seg = c[:k]
+		}
+		if scanHasControlByte(seg) {
+			return false
+		}
+		if k < 0 {
+			return true
+		}
+		c = c[k+1:]
+		if len(c) == 0 {
+			return false
+		}
+		switch c[0] {
+		case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+			c = c[1:]
+		case 'u':
+			if len(c) < 5 {
+				return false
+			}
+			if _, ok := scanHex4(c[1:5]); !ok {
+				return false
+			}
+			c = c[5:]
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func scanTokenEnd(d []byte, i int) int {
@@ -184,15 +225,14 @@ func scanValueEnd(d []byte, i int) int {
 	return scanTokenEnd(d, i)
 }
 
-// scanDoc validates that d is exactly one JSON value plus trailing whitespace
-// and returns the value slice.
-func scanDoc(d []byte) ([]byte, error) {
+// scanDoc validates that d is exactly one JSON value plus trailing whitespace.
+func scanDoc(d []byte) error {
 	i := scanWS(d, 0)
 	end := scanValueEnd(d, i)
 	if end < 0 || scanWS(d, end) != len(d) {
-		return nil, errScanInvalidJSON
+		return errScanInvalidJSON
 	}
-	return d[i:end], nil
+	return nil
 }
 
 // scanFields iterates the entries of a JSON object value, passing each key's
@@ -448,6 +488,26 @@ func scanFormatValue(dst, d []byte, i, depth int) (out []byte, end int) {
 	}
 	end = scanTokenEnd(d, i)
 	return append(dst, d[i:end]...), end
+}
+
+// scanHasControlByte reports whether c holds a byte below 0x20, testing eight
+// bytes per step: control bytes are exactly those with the top three bits
+// clear, so masking with 0xE0 per lane turns the check into a zero-byte test.
+func scanHasControlByte(c []byte) bool {
+	for len(c) >= 8 {
+		x := binary.LittleEndian.Uint64(c)
+		y := x & 0xE0E0E0E0E0E0E0E0
+		if (y-0x0101010101010101)&^y&0x8080808080808080 != 0 {
+			return true
+		}
+		c = c[8:]
+	}
+	for _, b := range c {
+		if b < 0x20 {
+			return true
+		}
+	}
+	return false
 }
 
 func appendIndentN(dst []byte, depth int) []byte {
