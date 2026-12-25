@@ -1,7 +1,6 @@
 package qsf
 
 import (
-	"encoding/json"
 	"fmt"
 )
 
@@ -34,41 +33,59 @@ func SummarizeQSF(data []byte) (*SummaryInfo, error) {
 	var blocks []BlockSummary
 	totalQ := 0
 
-	for _, el := range doc.elements() {
-		elementCounts[el.Element]++
+	doc.eachElement(func(el qsfElement) bool {
+		elementCounts[el.element]++
 
-		switch el.Element {
+		switch el.element {
 		case "BL":
-			var blPayload []json.RawMessage
-			if err := json.Unmarshal(el.Payload, &blPayload); err != nil {
-				continue
-			}
-			for _, rawBlock := range blPayload {
-				block := decodeObject(rawBlock)
-				if block == nil {
-					continue
+			scanItems(el.payload, func(rawBlock []byte) bool {
+				var id, desc, blockType string
+				var blockElements []byte
+				isObj := scanFields(rawBlock, func(key, val []byte) bool {
+					switch {
+					case scanKeyEqual(key, "ID"):
+						id, _ = scanStr(val)
+					case scanKeyEqual(key, "Description"):
+						desc, _ = scanStr(val)
+					case scanKeyEqual(key, "Type"):
+						blockType, _ = scanStr(val)
+					case scanKeyEqual(key, "BlockElements"):
+						blockElements = val
+					}
+					return true
+				})
+				if !isObj {
+					return true
 				}
-				blockType := block.str("Type")
 				if blockType == "Trash" {
-					continue
+					return true
 				}
 				qCount := 0
-				for _, item := range decodeObjects(block["BlockElements"]) {
-					if item.str("Type") == "Question" {
-						qCount++
-					}
-				}
+				scanItems(blockElements, func(item []byte) bool {
+					scanFields(item, func(key, val []byte) bool {
+						if scanKeyEqual(key, "Type") {
+							if s, ok := scanStr(val); ok && s == "Question" {
+								qCount++
+							}
+							return false
+						}
+						return true
+					})
+					return true
+				})
 				blocks = append(blocks, BlockSummary{
-					ID:          block.str("ID"),
-					Description: block.str("Description"),
+					ID:          id,
+					Description: desc,
 					Type:        blockType,
 					Questions:   qCount,
 				})
-			}
+				return true
+			})
 		case "SQ":
 			totalQ++
 		}
-	}
+		return true
+	})
 
 	return &SummaryInfo{
 		SurveyID:    entry.SurveyID,
