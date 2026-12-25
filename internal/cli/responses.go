@@ -210,6 +210,9 @@ func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progre
 		if jsonMode {
 			return nil, errors.New(errors.InvalidArguments, "cannot stream file bytes to stdout in --json mode; use -o <file>", errors.CatValidation, false, nil)
 		}
+		if extract {
+			return nil, errors.New(errors.InvalidArguments, "cannot use --extract when streaming to stdout; use -o <file>", errors.CatValidation, false, nil)
+		}
 		counter := &countingWriter{w: os.Stdout}
 		if _, err := client.DownloadExportToWriter(ctx, progressID, counter); err != nil {
 			return nil, err
