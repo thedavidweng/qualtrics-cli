@@ -16,7 +16,7 @@ type EventSubscription struct {
 
 func (c *Client) CreateEventSubscription(ctx context.Context, payload json.RawMessage) (EventSubscription, error) {
 	var out EventSubscription
-	if err := c.Do(ctx, "POST", "/eventsubscriptions", payload, &out); err != nil {
+	if err := c.post(ctx, "/eventsubscriptions", payload, &out); err != nil {
 		return EventSubscription{}, err
 	}
 	return out, nil
@@ -24,12 +24,12 @@ func (c *Client) CreateEventSubscription(ctx context.Context, payload json.RawMe
 
 func (c *Client) GetEventSubscription(ctx context.Context, subscriptionID string) (EventSubscription, error) {
 	var out EventSubscription
-	if err := c.Do(ctx, "GET", "/eventsubscriptions/"+subscriptionID, nil, &out); err != nil {
+	if err := c.get(ctx, "/eventsubscriptions/"+subscriptionID, &out); err != nil {
 		return EventSubscription{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) DeleteEventSubscription(ctx context.Context, subscriptionID string) error {
-	return c.Do(ctx, "DELETE", "/eventsubscriptions/"+subscriptionID, nil, nil)
+	return c.delete(ctx, "/eventsubscriptions/"+subscriptionID)
 }

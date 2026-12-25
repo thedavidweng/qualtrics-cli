@@ -62,7 +62,7 @@ func (d *Definition) Summary() map[string]any {
 
 func (c *Client) GetDefinition(ctx context.Context, surveyID string) (Definition, error) {
 	var out Definition
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID, nil, &out); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID, &out); err != nil {
 		return Definition{}, err
 	}
 	return out, nil
@@ -70,7 +70,7 @@ func (c *Client) GetDefinition(ctx context.Context, surveyID string) (Definition
 
 func (c *Client) CreateFromDefinition(ctx context.Context, definition json.RawMessage) (Definition, error) {
 	var out Definition
-	if err := c.Do(ctx, "POST", "/survey-definitions", definition, &out); err != nil {
+	if err := c.post(ctx, "/survey-definitions", definition, &out); err != nil {
 		return Definition{}, err
 	}
 	return out, nil
@@ -110,7 +110,7 @@ func decodeQuestions(raw json.RawMessage) ([]Question, error) {
 
 func (c *Client) ListQuestions(ctx context.Context, surveyID string) ([]Question, error) {
 	var raw json.RawMessage
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID+"/questions", nil, &raw); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID+"/questions", &raw); err != nil {
 		return nil, err
 	}
 	return decodeQuestions(raw)
@@ -118,7 +118,7 @@ func (c *Client) ListQuestions(ctx context.Context, surveyID string) ([]Question
 
 func (c *Client) GetQuestion(ctx context.Context, surveyID, questionID string) (Question, error) {
 	var out Question
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID+"/questions/"+questionID, nil, &out); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID+"/questions/"+questionID, &out); err != nil {
 		return Question{}, err
 	}
 	return out, nil
@@ -130,23 +130,23 @@ func (c *Client) CreateQuestion(ctx context.Context, surveyID, blockID string, p
 		path += "?blockId=" + blockID
 	}
 	var out Question
-	if err := c.Do(ctx, "POST", path, payload, &out); err != nil {
+	if err := c.post(ctx, path, payload, &out); err != nil {
 		return Question{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateQuestion(ctx context.Context, surveyID, questionID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/survey-definitions/"+surveyID+"/questions/"+questionID, payload, nil)
+	return c.put(ctx, "/survey-definitions/"+surveyID+"/questions/"+questionID, payload)
 }
 
 func (c *Client) DeleteQuestion(ctx context.Context, surveyID, questionID string) error {
-	return c.Do(ctx, "DELETE", "/survey-definitions/"+surveyID+"/questions/"+questionID, nil, nil)
+	return c.delete(ctx, "/survey-definitions/"+surveyID+"/questions/"+questionID)
 }
 
 func (c *Client) GetBlock(ctx context.Context, surveyID, blockID string) (Block, error) {
 	var out Block
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID+"/blocks/"+blockID, nil, &out); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID+"/blocks/"+blockID, &out); err != nil {
 		return Block{}, err
 	}
 	return out, nil
@@ -160,40 +160,40 @@ type CreateBlockRequest struct {
 func (c *Client) CreateBlock(ctx context.Context, surveyID, description string) (Block, error) {
 	var out Block
 	req := CreateBlockRequest{Description: description, Type: "Standard"}
-	if err := c.Do(ctx, "POST", "/survey-definitions/"+surveyID+"/blocks", req, &out); err != nil {
+	if err := c.post(ctx, "/survey-definitions/"+surveyID+"/blocks", req, &out); err != nil {
 		return Block{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateBlock(ctx context.Context, surveyID, blockID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/survey-definitions/"+surveyID+"/blocks/"+blockID, payload, nil)
+	return c.put(ctx, "/survey-definitions/"+surveyID+"/blocks/"+blockID, payload)
 }
 
 func (c *Client) DeleteBlock(ctx context.Context, surveyID, blockID string) error {
-	return c.Do(ctx, "DELETE", "/survey-definitions/"+surveyID+"/blocks/"+blockID, nil, nil)
+	return c.delete(ctx, "/survey-definitions/"+surveyID+"/blocks/"+blockID)
 }
 
 func (c *Client) GetFlow(ctx context.Context, surveyID string) (json.RawMessage, error) {
 	var out json.RawMessage
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID+"/flow", nil, &out); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID+"/flow", &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateFlow(ctx context.Context, surveyID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/survey-definitions/"+surveyID+"/flow", payload, nil)
+	return c.put(ctx, "/survey-definitions/"+surveyID+"/flow", payload)
 }
 
 func (c *Client) GetOptions(ctx context.Context, surveyID string) (json.RawMessage, error) {
 	var out json.RawMessage
-	if err := c.Do(ctx, "GET", "/survey-definitions/"+surveyID+"/options", nil, &out); err != nil {
+	if err := c.get(ctx, "/survey-definitions/"+surveyID+"/options", &out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
 func (c *Client) UpdateOptions(ctx context.Context, surveyID string, payload json.RawMessage) error {
-	return c.Do(ctx, "PUT", "/survey-definitions/"+surveyID+"/options", payload, nil)
+	return c.put(ctx, "/survey-definitions/"+surveyID+"/options", payload)
 }

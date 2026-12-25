@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thedavidweng/qualtrics-cli/internal/errors"
@@ -63,18 +64,6 @@ type apiErrorPayload struct {
 	} `json:"meta"`
 }
 
-type apiEnvelope struct {
-	Result json.RawMessage `json:"result"`
-	Meta   struct {
-		HTTPStatus string `json:"httpStatus"`
-		RequestID  string `json:"requestId"`
-		Error      struct {
-			ErrorCode    string `json:"errorCode"`
-			ErrorMessage string `json:"errorMessage"`
-		} `json:"error"`
-	} `json:"meta"`
-}
-
 func (c *Client) Do(ctx context.Context, method, path string, body, result any) error {
 	var payload []byte
 	if body != nil {
@@ -93,12 +82,24 @@ func (c *Client) Do(ctx context.Context, method, path string, body, result any) 
 	return c.doWithRetry(ctx, attempts, func() (*http.Request, error) {
 		return c.newRequest(ctx, method, path, payload)
 	}, func(resp *http.Response) error {
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
-		if err != nil {
-			return errors.New(errors.NetworkUnreachable, "failed to read response", errors.CatNetwork, true, err)
-		}
-		return decodeSuccess(raw, result)
+		return decodeSuccess(resp, result)
 	})
+}
+
+func (c *Client) get(ctx context.Context, path string, result any) error {
+	return c.Do(ctx, http.MethodGet, path, nil, result)
+}
+
+func (c *Client) post(ctx context.Context, path string, body, result any) error {
+	return c.Do(ctx, http.MethodPost, path, body, result)
+}
+
+func (c *Client) put(ctx context.Context, path string, body any) error {
+	return c.Do(ctx, http.MethodPut, path, body, nil)
+}
+
+func (c *Client) delete(ctx context.Context, path string) error {
+	return c.Do(ctx, http.MethodDelete, path, nil, nil)
 }
 
 // doWithRetry runs the shared retry/backoff/Retry-After loop used by both
@@ -185,21 +186,174 @@ func (c *Client) newRequest(ctx context.Context, method, path string, payload []
 	return req, nil
 }
 
-func decodeSuccess(raw []byte, result any) error {
+// decodeSuccess reads the response body once (capped at exactly
+// maxResponseBody bytes), locates the envelope's result value with a
+// zero-copy structural scan, and unmarshals that subslice directly into the
+// caller's target — no intermediate full-envelope or result copies.
+var bodyBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+func getBodyBuf() *bytes.Buffer {
+	if b, ok := bodyBufPool.Get().(*bytes.Buffer); ok {
+		return b
+	}
+	return &bytes.Buffer{}
+}
+
+func decodeSuccess(resp *http.Response, result any) error {
+	buf := getBodyBuf()
+	buf.Reset()
+	defer bodyBufPool.Put(buf)
+	if resp.ContentLength > 0 && resp.ContentLength <= maxResponseBody {
+		buf.Grow(int(resp.ContentLength) + 1)
+	}
+	if _, err := io.Copy(buf, io.LimitReader(resp.Body, maxResponseBody+1)); err != nil {
+		return errors.New(errors.NetworkUnreachable, "failed to read response", errors.CatNetwork, true, err)
+	}
+	raw := buf.Bytes()
+	if len(raw) > maxResponseBody {
+		return errors.New(errors.APISchemaChanged, "Qualtrics response exceeded the 10 MiB cap", errors.CatAPI, false, nil)
+	}
 	if result == nil || len(raw) == 0 {
 		return nil
 	}
-	var env apiEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	start, end, found, err := scanResultSpan(raw)
+	if err != nil {
 		return errors.New(errors.APISchemaChanged, "failed to parse Qualtrics response", errors.CatAPI, false, err)
 	}
-	if len(env.Result) == 0 || string(env.Result) == "null" {
+	if !found {
 		return nil
 	}
-	if err := json.Unmarshal(env.Result, result); err != nil {
+	if err := json.Unmarshal(raw[start:end], result); err != nil {
 		return errors.New(errors.APISchemaChanged, "failed to parse Qualtrics result payload", errors.CatAPI, false, err)
 	}
 	return nil
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func skipWS(b []byte, i int) int {
+	for i < len(b) && isJSONSpace(b[i]) {
+		i++
+	}
+	return i
+}
+
+// scanStringEnd returns the index just past a JSON string starting at b[i]
+// (which must be the opening quote), honoring escapes.
+func scanStringEnd(b []byte, i int) (int, error) {
+	i++
+	for i < len(b) {
+		switch b[i] {
+		case '\\':
+			i += 2
+		case '"':
+			return i + 1, nil
+		default:
+			i++
+		}
+	}
+	return 0, fmt.Errorf("unterminated string")
+}
+
+// scanValueEnd returns the index just past the JSON value starting at b[i].
+func scanValueEnd(b []byte, i int) (int, error) {
+	if i >= len(b) {
+		return 0, fmt.Errorf("missing value")
+	}
+	switch b[i] {
+	case '"':
+		return scanStringEnd(b, i)
+	case '{', '[':
+		closeByte := byte('}')
+		if b[i] == '[' {
+			closeByte = ']'
+		}
+		depth := 0
+		for i < len(b) {
+			switch b[i] {
+			case '"':
+				end, err := scanStringEnd(b, i)
+				if err != nil {
+					return 0, err
+				}
+				i = end
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					if b[i] != closeByte {
+						return 0, fmt.Errorf("mismatched closing %q", b[i])
+					}
+					return i + 1, nil
+				}
+			}
+			i++
+		}
+		return 0, fmt.Errorf("unterminated composite value")
+	default:
+		for i < len(b) {
+			c := b[i]
+			if isJSONSpace(c) || c == ',' || c == '}' || c == ']' {
+				return i, nil
+			}
+			i++
+		}
+		return i, nil
+	}
+}
+
+// scanResultSpan scans the top-level object in raw and returns the byte
+// span of the result member's value without copying it.
+func scanResultSpan(raw []byte) (start, end int, found bool, err error) {
+	i := skipWS(raw, 0)
+	if i >= len(raw) || raw[i] != '{' {
+		return 0, 0, false, fmt.Errorf("expected object envelope")
+	}
+	i++
+	for {
+		i = skipWS(raw, i)
+		if i >= len(raw) {
+			return 0, 0, false, fmt.Errorf("unterminated envelope")
+		}
+		if raw[i] == '}' {
+			return 0, 0, false, nil
+		}
+		if raw[i] != '"' {
+			return 0, 0, false, fmt.Errorf("expected object key")
+		}
+		keyEnd, err := scanStringEnd(raw, i)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		key := raw[i+1 : keyEnd-1]
+		i = skipWS(raw, keyEnd)
+		if i >= len(raw) || raw[i] != ':' {
+			return 0, 0, false, fmt.Errorf("expected colon")
+		}
+		i = skipWS(raw, i+1)
+		valueEnd, err := scanValueEnd(raw, i)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		if string(key) == "result" {
+			return i, valueEnd, true, nil
+		}
+		i = skipWS(raw, valueEnd)
+		if i >= len(raw) {
+			return 0, 0, false, fmt.Errorf("unterminated envelope")
+		}
+		if raw[i] == '}' {
+			return 0, 0, false, nil
+		}
+		if raw[i] != ',' {
+			return 0, 0, false, fmt.Errorf("expected comma")
+		}
+		i++
+	}
 }
 
 func mapStatus(status int, raw []byte) (*errors.Error, time.Duration) {

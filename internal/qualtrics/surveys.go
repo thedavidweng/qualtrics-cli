@@ -26,7 +26,7 @@ func (c *Client) ListSurveys(ctx context.Context, opts ListOptions) (Page[Survey
 
 func (c *Client) GetSurvey(ctx context.Context, surveyID string) (Survey, error) {
 	var out Survey
-	if err := c.Do(ctx, "GET", "/surveys/"+surveyID, nil, &out); err != nil {
+	if err := c.get(ctx, "/surveys/"+surveyID, &out); err != nil {
 		return Survey{}, err
 	}
 	return out, nil
@@ -40,12 +40,12 @@ type CreateSurveyRequest struct {
 
 func (c *Client) CreateSurvey(ctx context.Context, req CreateSurveyRequest) (Survey, error) {
 	var out Survey
-	if err := c.Do(ctx, "POST", "/survey-definitions", req, &out); err != nil {
+	if err := c.post(ctx, "/survey-definitions", req, &out); err != nil {
 		return Survey{}, err
 	}
 	return out, nil
 }
 
 func (c *Client) DeleteSurvey(ctx context.Context, surveyID string) error {
-	return c.Do(ctx, "DELETE", "/survey-definitions/"+surveyID, nil, nil)
+	return c.delete(ctx, "/survey-definitions/"+surveyID)
 }
