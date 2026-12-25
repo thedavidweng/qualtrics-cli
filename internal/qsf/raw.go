@@ -34,6 +34,13 @@ type qsfSurveyEntry struct {
 func scanQSFDocument(data []byte, fn func(el qsfElement) bool) (qsfSurveyEntry, error) {
 	var entry qsfSurveyEntry
 	i := scanWS(data, 0)
+	// encoding/json accepts a null document as a no-op, and the earlier
+	// map-based parser treated it as an empty survey.
+	if i < len(data) && data[i] == 'n' {
+		if end := scanValueEnd(data, i); end > 0 && scanWS(data, end) == len(data) && string(data[i:end]) == "null" {
+			return entry, nil
+		}
+	}
 	if i >= len(data) || data[i] != '{' {
 		return entry, errScanInvalidJSON
 	}
@@ -100,6 +107,7 @@ func scanElementsStream(data []byte, i int, fn func(el qsfElement) bool) (int, e
 	if i < len(data) && data[i] == ']' {
 		return i + 1, nil
 	}
+	stopped := false
 	for {
 		i = scanWS(data, i)
 		var end int
@@ -109,8 +117,8 @@ func scanElementsStream(data []byte, i int, fn func(el qsfElement) bool) (int, e
 				return -1, errScanInvalidJSON
 			}
 			end = e
-			if !fn(el) {
-				return end, nil
+			if !stopped && !fn(el) {
+				stopped = true
 			}
 		} else {
 			end = scanValueEnd(data, i)

@@ -125,3 +125,24 @@ func TestScanDocMatchesJSONValid(t *testing.T) {
 		}
 	}
 }
+
+func TestScanQSFDocumentAcceptsNullRoot(t *testing.T) {
+	for _, in := range []string{"null", "  null\n", "\tnull"} {
+		called := false
+		_, err := scanQSFDocument([]byte(in), func(el qsfElement) bool {
+			called = true
+			return true
+		})
+		if err != nil {
+			t.Fatalf("null root %q should scan as empty document: %v", in, err)
+		}
+		if called {
+			t.Fatalf("null root %q yielded elements", in)
+		}
+	}
+	for _, in := range []string{"true", "5", "[]", `""`} {
+		if _, err := scanQSFDocument([]byte(in), func(el qsfElement) bool { return true }); err == nil {
+			t.Fatalf("non-object root %q must be rejected", in)
+		}
+	}
+}
