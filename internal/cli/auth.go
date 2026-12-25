@@ -100,18 +100,22 @@ var authSetTokenCmd = &cobra.Command{
 			os.Exit(2)
 		}
 
-		profileName := resolveProfileName()
-		store := config.NewStore(cfgFile)
-		if err := store.SetProfileField(profileName, "token", token); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "failed to write config: %v\n", err)
-			os.Exit(1)
-		}
-		if err := store.SetProfileField(profileName, "auth_method", "token"); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "failed to write config: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("token stored for profile %q\n", profileName)
+		writeProfileField(cmd, func(store *config.Store, p string) error {
+			if err := store.SetProfileField(p, "token", token); err != nil {
+				return err
+			}
+			return store.SetProfileField(p, "auth_method", "token")
+		}, "token stored for profile %q")
 	},
+}
+
+func writeProfileField(cmd *cobra.Command, write func(store *config.Store, profile string) error, done string) {
+	profileName := resolveProfileName()
+	if err := write(config.NewStore(cfgFile), profileName); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "failed to write config: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf(done+"\n", profileName)
 }
 
 var authSetDatacenterCmd = &cobra.Command{
@@ -119,13 +123,9 @@ var authSetDatacenterCmd = &cobra.Command{
 	Short: "Store the Qualtrics datacenter ID (e.g. pdx1, iad1, fra1)",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		profileName := resolveProfileName()
-		store := config.NewStore(cfgFile)
-		if err := store.SetProfileField(profileName, "datacenter", args[0]); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "failed to write config: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("datacenter %q stored for profile %q\n", args[0], profileName)
+		writeProfileField(cmd, func(store *config.Store, p string) error {
+			return store.SetProfileField(p, "datacenter", args[0])
+		}, fmt.Sprintf("datacenter %q stored for profile %%q", args[0]))
 	},
 }
 
@@ -133,13 +133,9 @@ var authLogoutCmd = &cobra.Command{
 	Use:   "logout",
 	Short: "Remove the stored API token",
 	Run: func(cmd *cobra.Command, args []string) {
-		profileName := resolveProfileName()
-		store := config.NewStore(cfgFile)
-		if err := store.UnsetProfileField(profileName, "token"); err != nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "failed to write config: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("token removed from profile %q\n", profileName)
+		writeProfileField(cmd, func(store *config.Store, p string) error {
+			return store.UnsetProfileField(p, "token")
+		}, "token removed from profile %q")
 	},
 }
 

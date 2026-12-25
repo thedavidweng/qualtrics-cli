@@ -2,19 +2,11 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
-	"github.com/thedavidweng/qualtrics-cli/internal/errors"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
-	"github.com/thedavidweng/qualtrics-cli/internal/safety"
-)
-
-var (
-	distSurveyID    string
-	distPayloadFile string
 )
 
 var distributionsCmd = &cobra.Command{
@@ -22,221 +14,94 @@ var distributionsCmd = &cobra.Command{
 	Short: "Manage survey distributions and links",
 }
 
-var distributionsListCmd = &cobra.Command{
-	Use:   "list",
-	Short: "List distributions for a survey",
-	Run: func(cmd *cobra.Command, args []string) {
-		runList(cmd.Context(), "distributions.list", "failed to list distributions",
-			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Distribution], error) {
-				return client.ListDistributions(ctx, distSurveyID, opts)
-			}),
-			func(items []qualtrics.Distribution) {
-				if fullOutput {
-					printJSON(items)
-					return
-				}
-				fmt.Printf("%-20s %-15s %-12s %-20s %s\n", "ID", "SURVEY", "TYPE", "STATUS", "SEND_DATE")
-				for _, d := range items {
-					fmt.Printf("%-20s %-15s %-12s %-20s %s\n", d.ID, d.SurveyID, d.Type, d.RequestStatus, d.SendDate)
-				}
-				fmt.Printf("\n%d distributions\n", len(items))
-			})
-	},
-}
-
-var distributionsShowCmd = &cobra.Command{
-	Use:   "show <distributionId>",
-	Short: "Show a distribution",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		run(cmd.Context(), "distributions.show", "failed to get distribution",
-			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				return client.GetDistribution(ctx, args[0], distSurveyID)
-			},
-			func(data any) { printJSON(data) })
-	},
-}
-
-var distributionsCreateCmd = &cobra.Command{
-	Use:   "create -f <file>",
-	Short: "Create a distribution",
-	Run: func(cmd *cobra.Command, args []string) {
-		runMutation(cmd, "distributions.create", "failed to create distribution", safety.TierMutation,
-			func() (mutation, *errors.Error) {
-				payload, verr := requireJSONPayload(distPayloadFile)
-				if verr != nil {
-					return mutation{}, verr
-				}
-				return mutation{
-					resourceID: "",
-					planAfter:  json.RawMessage(payload),
-					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return client.CreateDistribution(ctx, payload)
-					},
-					human: func(data any) {
-						if fullOutput {
-							printJSON(data)
-							return
-						}
-						fmt.Println("distribution created")
-					},
-				}, nil
-			})
-	},
-}
-
-var distributionsDeleteCmd = &cobra.Command{
-	Use:   "delete <distributionId>",
-	Short: "Delete a distribution",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		runMutation(cmd, "distributions.delete", "failed to delete distribution", safety.TierDestructive,
-			func() (mutation, *errors.Error) {
-				return mutation{
-					resourceID: args[0],
-					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return nil, client.DeleteDistribution(ctx, args[0])
-					},
-					human: func(data any) { fmt.Printf("deleted %s\n", args[0]) },
-				}, nil
-			})
-	},
-}
-
-var distLinksCmd = &cobra.Command{
-	Use:   "links",
-	Short: "Manage distribution links",
-}
-
-var distLinksListCmd = &cobra.Command{
-	Use:   "list <distributionId>",
-	Short: "List links for a distribution",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		runList(cmd.Context(), "distributions.links.list", "failed to list distribution links",
-			paginatedList(cmd, func(ctx context.Context, client *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.DistributionLink], error) {
-				return client.ListDistributionLinks(ctx, args[0], distSurveyID, opts)
-			}),
-			func(items []qualtrics.DistributionLink) {
-				if fullOutput {
-					printJSON(items)
-					return
-				}
-				fmt.Printf("%-20s %-25s %-12s %s\n", "LINK_ID", "EMAIL", "STATUS", "LINK")
-				for _, l := range items {
-					fmt.Printf("%-20s %-25s %-12s %s\n", l.LinkID, l.Email, l.Status, l.Link)
-				}
-				fmt.Printf("\n%d links\n", len(items))
-			})
-	},
-}
-
-var distLinksShowCmd = &cobra.Command{
-	Use:   "show <distributionId> <linkId>",
-	Short: "Show a distribution link",
-	Args:  cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		run(cmd.Context(), "distributions.links.show", "failed to get distribution link",
-			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				return client.GetDistributionLink(ctx, args[0], args[1])
-			},
-			func(data any) { printJSON(data) })
-	},
-}
-
-var distLinksCreateCmd = &cobra.Command{
-	Use:   "create <distributionId> -f <file>",
-	Short: "Create links for a distribution",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		runMutation(cmd, "distributions.links.create", "failed to create distribution links", safety.TierMutation,
-			func() (mutation, *errors.Error) {
-				payload, verr := requireJSONPayload(distPayloadFile)
-				if verr != nil {
-					return mutation{}, verr
-				}
-				return mutation{
-					resourceID: args[0],
-					planAfter:  json.RawMessage(payload),
-					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return client.CreateDistributionLinks(ctx, args[0], payload)
-					},
-					human: func(data any) {
-						if fullOutput {
-							printJSON(data)
-							return
-						}
-						fmt.Println("links created")
-					},
-				}, nil
-			})
-	},
-}
-
-var distLinksUpdateCmd = &cobra.Command{
-	Use:   "update <distributionId> <linkId> -f <file>",
-	Short: "Update a distribution link",
-	Args:  cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		runMutation(cmd, "distributions.links.update", "failed to update distribution link", safety.TierMutation,
-			func() (mutation, *errors.Error) {
-				payload, verr := requireJSONPayload(distPayloadFile)
-				if verr != nil {
-					return mutation{}, verr
-				}
-				return mutation{
-					resourceID: args[1],
-					planAfter:  json.RawMessage(payload),
-					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return nil, client.UpdateDistributionLink(ctx, args[0], args[1], payload)
-					},
-					human: func(data any) { fmt.Printf("updated link %s\n", args[1]) },
-				}, nil
-			})
-	},
-}
-
-var distLinksDeleteCmd = &cobra.Command{
-	Use:   "delete <distributionId> <linkId>",
-	Short: "Delete a distribution link",
-	Args:  cobra.ExactArgs(2),
-	Run: func(cmd *cobra.Command, args []string) {
-		runMutation(cmd, "distributions.links.delete", "failed to delete distribution link", safety.TierDestructive,
-			func() (mutation, *errors.Error) {
-				return mutation{
-					resourceID: args[1],
-					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return nil, client.DeleteDistributionLink(ctx, args[0], args[1])
-					},
-					human: func(data any) { fmt.Printf("deleted link %s\n", args[1]) },
-				}, nil
-			})
-	},
-}
+func surveyIDFlag(usage string) flagSpec { return strFlag("survey-id", "", usage, "") }
 
 func init() {
-	distributionsCmd.AddCommand(distributionsListCmd)
-	distributionsCmd.AddCommand(distributionsShowCmd)
-	distributionsCmd.AddCommand(distributionsCreateCmd)
-	distributionsCmd.AddCommand(distributionsDeleteCmd)
-	distributionsCmd.AddCommand(distLinksCmd)
-
-	distLinksCmd.AddCommand(distLinksListCmd)
-	distLinksCmd.AddCommand(distLinksShowCmd)
-	distLinksCmd.AddCommand(distLinksCreateCmd)
-	distLinksCmd.AddCommand(distLinksUpdateCmd)
-	distLinksCmd.AddCommand(distLinksDeleteCmd)
-
-	distributionsListCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID filter")
-	registerListFlags(distributionsListCmd)
-
-	distributionsShowCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID")
-
-	distributionsCreateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "distribution JSON file (- for stdin)")
-
-	distLinksListCmd.Flags().StringVar(&distSurveyID, "survey-id", "", "survey ID")
-	registerListFlags(distLinksListCmd)
-
-	distLinksCreateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "links JSON file (- for stdin)")
-	distLinksUpdateCmd.Flags().StringVarP(&distPayloadFile, "file", "f", "", "link JSON file (- for stdin)")
+	mountSpecs(distributionsCmd,
+		&commandSpec{
+			Use: "list", Short: "List distributions for a survey", ListFlags: true,
+			Flags: []flagSpec{surveyIDFlag("survey ID filter")},
+			Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
+				runList(cmd.Context(), "distributions.list", "failed to list distributions",
+					paginatedList(cmd, func(ctx context.Context, c *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.Distribution], error) {
+						return c.ListDistributions(ctx, fv.Str("survey-id"), opts)
+					}),
+					func(items []qualtrics.Distribution) {
+						if fullOutput {
+							printJSON(items)
+							return
+						}
+						fmt.Printf("%-20s %-15s %-12s %-20s %s\n", "ID", "SURVEY", "TYPE", "STATUS", "SEND_DATE")
+						for i := range items {
+							fmt.Printf("%-20s %-15s %-12s %-20s %s\n", items[i].ID, items[i].SurveyID, items[i].Type, items[i].RequestStatus, items[i].SendDate)
+						}
+						fmt.Printf("\n%d distributions\n", len(items))
+					})
+			},
+		},
+		&commandSpec{
+			Use: "show <distributionId>", Short: "Show a distribution", Args: exactArgs(1),
+			Flags: []flagSpec{surveyIDFlag("survey ID")},
+			Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
+				run(cmd.Context(), "distributions.show", "failed to get distribution",
+					func(ctx context.Context, c *qualtrics.Client) (any, error) {
+						return c.GetDistribution(ctx, args[0], fv.Str("survey-id"))
+					},
+					func(data any) { printJSON(data) })
+			},
+		},
+		payloadMutationSpec("create -f <file>", "Create a distribution", "distribution", 0, "distributions.create", "failed to create distribution",
+			nil,
+			func(ctx context.Context, c *qualtrics.Client, args []string, payload []byte) (any, error) {
+				return c.CreateDistribution(ctx, payload)
+			},
+			func(args []string) string { return "distribution created" }),
+		deleteSpec("delete <distributionId>", "Delete a distribution", 1, "distributions.delete", "failed to delete distribution", 0,
+			func(ctx context.Context, c *qualtrics.Client, args []string) error {
+				return c.DeleteDistribution(ctx, args[0])
+			}, "deleted"),
+		groupSpec("links", "Manage distribution links",
+			&commandSpec{
+				Use: "list <distributionId>", Short: "List links for a distribution", Args: exactArgs(1), ListFlags: true,
+				Flags: []flagSpec{surveyIDFlag("survey ID")},
+				Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
+					runList(cmd.Context(), "distributions.links.list", "failed to list distribution links",
+						paginatedList(cmd, func(ctx context.Context, c *qualtrics.Client, opts qualtrics.ListOptions) (qualtrics.Page[qualtrics.DistributionLink], error) {
+							return c.ListDistributionLinks(ctx, args[0], fv.Str("survey-id"), opts)
+						}),
+						func(items []qualtrics.DistributionLink) {
+							if fullOutput {
+								printJSON(items)
+								return
+							}
+							fmt.Printf("%-20s %-25s %-12s %s\n", "LINK_ID", "EMAIL", "STATUS", "LINK")
+							for i := range items {
+								fmt.Printf("%-20s %-25s %-12s %s\n", items[i].LinkID, items[i].Email, items[i].Status, items[i].Link)
+							}
+							fmt.Printf("\n%d links\n", len(items))
+						})
+				},
+			},
+			jsonReadSpec("show <distributionId> <linkId>", "Show a distribution link", 2, "distributions.links.show", "failed to get distribution link",
+				func(ctx context.Context, c *qualtrics.Client, args []string) (any, error) {
+					return c.GetDistributionLink(ctx, args[0], args[1])
+				}),
+			payloadMutationSpec("create <distributionId> -f <file>", "Create links for a distribution", "link", 1, "distributions.links.create", "failed to create distribution links",
+				func(args []string) string { return args[0] },
+				func(ctx context.Context, c *qualtrics.Client, args []string, payload []byte) (any, error) {
+					return c.CreateDistributionLinks(ctx, args[0], payload)
+				},
+				func(args []string) string { return "links created" }),
+			payloadMutationSpec("update <distributionId> <linkId> -f <file>", "Update a distribution link", "link", 2, "distributions.links.update", "failed to update distribution link",
+				func(args []string) string { return args[1] },
+				func(ctx context.Context, c *qualtrics.Client, args []string, payload []byte) (any, error) {
+					return nil, c.UpdateDistributionLink(ctx, args[0], args[1], payload)
+				},
+				func(args []string) string { return fmt.Sprintf("updated link %s", args[1]) }),
+			deleteSpec("delete <distributionId> <linkId>", "Delete a distribution link", 2, "distributions.links.delete", "failed to delete distribution link", 1,
+				func(ctx context.Context, c *qualtrics.Client, args []string) error {
+					return c.DeleteDistributionLink(ctx, args[0], args[1])
+				}, "deleted link"),
+		),
+	)
 }
