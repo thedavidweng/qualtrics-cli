@@ -1,6 +1,9 @@
 package qsf
 
-import "fmt"
+import (
+	"strconv"
+	"strings"
+)
 
 var destLabels = map[string]string{
 	"ENDOFSURVEY": "End of Survey",
@@ -15,12 +18,22 @@ var condLabels = map[string]string{
 }
 
 func logicConditionBlock(dl *LogicCondition) map[string]any {
-	locator := fmt.Sprintf("q://%s/SelectableChoice/%d", dl.QID, dl.Choice)
+	choiceStr := emitItoa(dl.Choice)
+	locator := "q://" + dl.QID + "/SelectableChoice/" + choiceStr
 	opText := "Is " + dl.Operator
 	if dl.Operator == "Selected" {
 		opText = "Is Selected"
 	}
-	desc := fmt.Sprintf(`<span class="ConjDesc">If</span> <span class="QuestionDesc">%s</span> <span class="LeftOpDesc">Choice %d</span> <span class="OpDesc">%s</span> `, dl.QID, dl.Choice, opText)
+
+	var desc strings.Builder
+	desc.Grow(len(dl.QID) + len(choiceStr) + len(opText) + 160)
+	desc.WriteString(`<span class="ConjDesc">If</span> <span class="QuestionDesc">`)
+	desc.WriteString(dl.QID)
+	desc.WriteString(`</span> <span class="LeftOpDesc">Choice `)
+	desc.WriteString(choiceStr)
+	desc.WriteString(`</span> <span class="OpDesc">`)
+	desc.WriteString(opText)
+	desc.WriteString(`</span> `)
 
 	return map[string]any{
 		"0": map[string]any{
@@ -33,7 +46,7 @@ func logicConditionBlock(dl *LogicCondition) map[string]any {
 				"QuestionIDFromLocator": dl.QID,
 				"LeftOperand":           locator,
 				"Type":                  "Expression",
-				"Description":           desc,
+				"Description":           desc.String(),
 			},
 			"Type": "If",
 		},
@@ -55,17 +68,17 @@ func buildSkipLogicEntry(sl *SkipRule, qid string, q *QuestionSpec, skipID int) 
 	var locator string
 	var choiceDisplay string
 	if q.Type == "text" || q.Type == "text-essay" {
-		locator = fmt.Sprintf("q://%s/ChoiceTextEntryValue", qid)
+		locator = "q://" + qid + "/ChoiceTextEntryValue"
 		choiceDisplay = q.Text
 		if len(choiceDisplay) > 40 {
 			choiceDisplay = choiceDisplay[:40]
 		}
 	} else {
-		locator = fmt.Sprintf("q://%s/SelectableChoice/%d", qid, sl.Choice)
+		locator = "q://" + qid + "/SelectableChoice/" + emitItoa(sl.Choice)
 		if sl.Choice > 0 && sl.Choice <= len(q.Choices) {
 			choiceDisplay = q.Choices[sl.Choice-1]
 		} else {
-			choiceDisplay = fmt.Sprintf("Choice %d", sl.Choice)
+			choiceDisplay = "Choice " + emitItoa(sl.Choice)
 		}
 	}
 
@@ -84,14 +97,35 @@ func buildSkipLogicEntry(sl *SkipRule, qid string, q *QuestionSpec, skipID int) 
 		qTextShort = qTextShort[:40]
 	}
 
+	var skipToDesc strings.Builder
+	skipToDesc.Grow(len(qTextShort) + len(choiceDisplay) + len(condDesc) + 40)
+	skipToDesc.WriteString(qTextShort)
+	skipToDesc.WriteString(" <strong>")
+	skipToDesc.WriteString(choiceDisplay)
+	skipToDesc.WriteString("</strong>  <strong>")
+	skipToDesc.WriteString(condDesc)
+	skipToDesc.WriteString("</strong>")
+
+	var desc strings.Builder
+	desc.Grow(len(choiceDisplay)*2 + len(condDesc) + len(destDesc) + 80)
+	desc.WriteString(`Condition: <strong title=`)
+	desc.WriteString(strconv.Quote(choiceDisplay))
+	desc.WriteString(`>`)
+	desc.WriteString(choiceDisplay)
+	desc.WriteString(`</strong> <strong>`)
+	desc.WriteString(condDesc)
+	desc.WriteString(`</strong>. Skip To: <strong>`)
+	desc.WriteString(destDesc)
+	desc.WriteString(`</strong>.`)
+
 	return map[string]any{
 		"SkipLogicID":       skipID,
 		"ChoiceLocator":     locator,
 		"Condition":         sl.Condition,
 		"SkipToDestination": sl.Destination,
 		"Locator":           locator,
-		"SkipToDescription": fmt.Sprintf("%s <strong>%s</strong>  <strong>%s</strong>", qTextShort, choiceDisplay, condDesc),
-		"Description":       fmt.Sprintf(`Condition: <strong title=%q>%s</strong> <strong>%s</strong>. Skip To: <strong>%s</strong>.`, choiceDisplay, choiceDisplay, condDesc, destDesc),
+		"SkipToDescription": skipToDesc.String(),
+		"Description":       desc.String(),
 		"QuestionID":        qid,
 	}
 }

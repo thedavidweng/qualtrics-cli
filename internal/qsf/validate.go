@@ -1,9 +1,48 @@
 package qsf
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 )
+
+// parseQuoteFast returns strconv.Quote(s), but for the common case of
+// printable ASCII without quotes or backslashes it returns the wrapped
+// string without a separate quoting pass, letting the caller fold it into a
+// single concatenation allocation.
+func parseQuoteFast(s string) (quoted string, trivial bool) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			return strconv.Quote(s), false
+		}
+	}
+	return s, true
+}
+
+// parseQuoteConcat returns s quoted with double quotes, matching
+// strconv.Quote exactly.
+func parseQuoteConcat(s string) string {
+	q, trivial := parseQuoteFast(s)
+	if trivial {
+		return "\"" + s + "\""
+	}
+	return q
+}
+
+// parseWriteQuote writes strconv.Quote(s) into b, fast-pathed for plain
+// printable ASCII.
+func parseWriteQuote(b *strings.Builder, s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+			b.WriteString(strconv.Quote(s))
+			return
+		}
+	}
+	b.WriteByte('"')
+	b.WriteString(s)
+	b.WriteByte('"')
+}
 
 func shortText(s string, n int) string {
 	if len(s) > n {
@@ -21,9 +60,9 @@ func validateSpec(spec *SurveySpec) {
 			}
 			name := shortText(q.Text, 60)
 			if _, ok := questionTypes[strings.ToLower(q.Type)]; !ok && q.Type != "likert" {
-				msg := fmt.Sprintf("unknown question type [%s] on %q, falling back to [text]", q.Type, name)
+				msg := "unknown question type [" + q.Type + "] on " + parseQuoteConcat(name) + ", falling back to [text]"
 				if len(q.Choices) > 0 {
-					msg += fmt.Sprintf("; %d choice(s) will be ignored", len(q.Choices))
+					msg += "; " + emitItoa(len(q.Choices)) + " choice(s) will be ignored"
 				}
 				spec.Warnings = append(spec.Warnings, msg)
 				continue
@@ -31,30 +70,30 @@ func validateSpec(spec *SurveySpec) {
 			switch {
 			case q.Type == "mc" || q.Type == "mc-multi" || q.Type == "mc-dropdown" || q.Type == "rank":
 				if len(q.Choices) == 0 && q.CarryFrom == "" {
-					spec.Warnings = append(spec.Warnings, fmt.Sprintf("question has no choices: %q", name))
+					spec.Warnings = append(spec.Warnings, "question has no choices: "+parseQuoteConcat(name))
 				}
 			case strings.HasPrefix(q.Type, "matrix") || q.Type == "likert":
 				if len(q.Rows) == 0 {
-					spec.Warnings = append(spec.Warnings, fmt.Sprintf("matrix question has no rows: %q", name))
+					spec.Warnings = append(spec.Warnings, "matrix question has no rows: "+parseQuoteConcat(name))
 				}
 				if len(q.Scale) == 0 {
-					spec.Warnings = append(spec.Warnings, fmt.Sprintf("matrix question has no scale: %q", name))
+					spec.Warnings = append(spec.Warnings, "matrix question has no scale: "+parseQuoteConcat(name))
 				}
 				if q.Type == "likert" {
 					if len(q.ExclusiveChoices) > 0 {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("[exclusive] on [likert] %q has no effect; each item becomes its own question", name))
+						spec.Warnings = append(spec.Warnings, "[exclusive] on [likert] "+parseQuoteConcat(name)+" has no effect; each item becomes its own question")
 					}
 					if len(q.TextEntryChoices) > 0 {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("[+text] on [likert] rows of %q has no effect; ignoring", name))
+						spec.Warnings = append(spec.Warnings, "[+text] on [likert] rows of "+parseQuoteConcat(name)+" has no effect; ignoring")
 					}
 					if len(q.RecodeValues) > 0 {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("recode values on [likert] rows of %q have no effect; use [VARNAME] for export tags", name))
+						spec.Warnings = append(spec.Warnings, "recode values on [likert] rows of "+parseQuoteConcat(name)+" have no effect; use [VARNAME] for export tags")
 					}
 					if q.MinAnswers > 0 || q.MaxAnswers > 0 {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("min/max-answers on [likert] %q has no effect; each item is single-answer", name))
+						spec.Warnings = append(spec.Warnings, "min/max-answers on [likert] "+parseQuoteConcat(name)+" has no effect; each item is single-answer")
 					}
 					if q.CarryFrom != "" {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("carry-from on [likert] %q has no effect; items come from rows", name))
+						spec.Warnings = append(spec.Warnings, "carry-from on [likert] "+parseQuoteConcat(name)+" has no effect; items come from rows")
 					}
 				}
 			case q.Type == "description":
@@ -64,34 +103,43 @@ func validateSpec(spec *SurveySpec) {
 			}
 			if q.Label != "" {
 				if prev, dup := seenLabels[q.Label]; dup {
-					spec.Warnings = append(spec.Warnings, fmt.Sprintf("duplicate label @%s on %q (first used on %q); export tags must be unique", q.Label, name, prev))
+					var b strings.Builder
+					b.Grow(len(q.Label) + len(name) + len(prev) + 80)
+					b.WriteString("duplicate label @")
+					b.WriteString(q.Label)
+					b.WriteString(" on ")
+					parseWriteQuote(&b, name)
+					b.WriteString(" (first used on ")
+					parseWriteQuote(&b, prev)
+					b.WriteString("); export tags must be unique")
+					spec.Warnings = append(spec.Warnings, b.String())
 				} else {
 					seenLabels[q.Label] = name
 				}
 			}
 			if q.MinAnswers > 0 || q.MaxAnswers > 0 {
 				if q.Type != "mc-multi" && q.Type != "likert" {
-					spec.Warnings = append(spec.Warnings, fmt.Sprintf("min/max-answers on %q only applies to [mc-multi]; ignoring", name))
+					spec.Warnings = append(spec.Warnings, "min/max-answers on "+parseQuoteConcat(name)+" only applies to [mc-multi]; ignoring")
 				} else {
 					if q.MinAnswers > 0 && q.MaxAnswers > 0 && q.MinAnswers > q.MaxAnswers {
-						spec.Warnings = append(spec.Warnings, fmt.Sprintf("min-answers %d exceeds max-answers %d on %q; ignoring both", q.MinAnswers, q.MaxAnswers, name))
+						spec.Warnings = append(spec.Warnings, "min-answers "+emitItoa(q.MinAnswers)+" exceeds max-answers "+emitItoa(q.MaxAnswers)+" on "+parseQuoteConcat(name)+"; ignoring both")
 					} else {
 						if q.MaxAnswers > len(q.Choices) && q.CarryFrom == "" {
-							spec.Warnings = append(spec.Warnings, fmt.Sprintf("max-answers %d exceeds %d choices on %q; ignoring", q.MaxAnswers, len(q.Choices), name))
+							spec.Warnings = append(spec.Warnings, "max-answers "+emitItoa(q.MaxAnswers)+" exceeds "+emitItoa(len(q.Choices))+" choices on "+parseQuoteConcat(name)+"; ignoring")
 						} else {
-							limit := fmt.Sprintf("at most %d", q.MaxAnswers)
+							limit := "at most " + emitItoa(q.MaxAnswers)
 							if q.MinAnswers > 0 && q.MaxAnswers > 0 && q.MinAnswers == q.MaxAnswers {
-								limit = fmt.Sprintf("exactly %d", q.MaxAnswers)
+								limit = "exactly " + emitItoa(q.MaxAnswers)
 							} else if q.MinAnswers > 0 && q.MaxAnswers == 0 {
-								limit = fmt.Sprintf("at least %d", q.MinAnswers)
+								limit = "at least " + emitItoa(q.MinAnswers)
 							}
-							spec.Warnings = append(spec.Warnings, fmt.Sprintf("answer-count limit (%s) on %q has no verified QSF representation and is not enforced; keep the limit in the question text and set Response Requirements manually after import", limit, name))
+							spec.Warnings = append(spec.Warnings, "answer-count limit ("+limit+") on "+parseQuoteConcat(name)+" has no verified QSF representation and is not enforced; keep the limit in the question text and set Response Requirements manually after import")
 						}
 					}
 				}
 			}
 			if len(q.ExclusiveChoices) > 0 && (q.Type == "text" || q.Type == "text-essay" || q.Type == "description") {
-				spec.Warnings = append(spec.Warnings, fmt.Sprintf("[exclusive] on %q has no choices to apply to; ignoring", name))
+				spec.Warnings = append(spec.Warnings, "[exclusive] on "+parseQuoteConcat(name)+" has no choices to apply to; ignoring")
 			}
 		}
 	}
@@ -107,7 +155,7 @@ func validateSpec(spec *SurveySpec) {
 	if len(likertLabels) > 0 {
 		refHits := func(ref, kind string) {
 			if n, ok := likertLabels[ref]; ok {
-				spec.Warnings = append(spec.Warnings, fmt.Sprintf("%s references @%s which expands to %d questions; only the first is targeted", kind, ref[1:], n))
+				spec.Warnings = append(spec.Warnings, kind+" references @"+ref[1:]+" which expands to "+emitItoa(n)+" questions; only the first is targeted")
 			}
 		}
 		for _, block := range spec.Blocks {
