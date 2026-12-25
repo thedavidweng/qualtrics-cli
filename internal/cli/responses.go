@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,22 +17,6 @@ import (
 	"github.com/thedavidweng/qualtrics-cli/internal/output"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
-)
-
-var (
-	exportFormat    string
-	exportUseLabels bool
-	exportTimeZone  string
-	exportCompress  bool
-	exportBreakouts []string
-	exportSeen      string
-	exportOutput    string
-	exportExtract   bool
-	exportWait      bool
-	exportInterval  time.Duration
-	importWait      bool
-	importInterval  time.Duration
-	importFile      string
 )
 
 var responsesCmd = &cobra.Command{
@@ -44,27 +29,36 @@ var responsesExportCmd = &cobra.Command{
 	Short: "Manage response export jobs",
 }
 
-var responsesExportStartCmd = &cobra.Command{
-	Use:   "start <surveyId>",
-	Short: "Start a response export job",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+var responsesExportStartCmd = (&commandSpec{
+	Use: "start <surveyId>", Short: "Start a response export job", Args: exactArgs(1),
+	Flags: []flagSpec{
+		strFlag("format", "", "export format: csv, json, spss, tsv", "csv"),
+		boolFlag("use-labels", "use choice text instead of coded values"),
+		strFlag("timezone", "", "time zone for dates", ""),
+		boolFlag("compress", "request compression"),
+		strArrFlag("breakout-set", "breakout set ID (repeatable)"),
+		strFlag("seen-unanswered-recode", "", "recoding value for seen but unanswered questions", ""),
+		boolFlag("wait", "poll until complete, then download"),
+		durFlag("interval", "poll interval for --wait", 5*time.Second),
+		strFlag("output", "o", "output file for --wait", ""),
+		boolFlag("extract", "unzip after download"),
+	},
+	Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
 		req := qualtrics.ExportRequest{
 			SurveyID:             args[0],
-			Format:               exportFormat,
-			TimeZone:             exportTimeZone,
-			BreakoutSets:         exportBreakouts,
-			SeenUnansweredRecode: exportSeen,
+			Format:               fv.Str("format"),
+			TimeZone:             fv.Str("timezone"),
+			BreakoutSets:         fv.StrArr("breakout-set"),
+			SeenUnansweredRecode: fv.Str("seen-unanswered-recode"),
 		}
 		if cmd.Flags().Changed("use-labels") {
-			v := exportUseLabels
+			v := fv.Bool("use-labels")
 			req.UseLabels = &v
 		}
 		if cmd.Flags().Changed("compress") {
-			v := exportCompress
+			v := fv.Bool("compress")
 			req.Compress = &v
 		}
-
 		var started qualtrics.ExportStart
 		runMutation(cmd, "responses.export.start", "failed to start export", safety.TierRemoteAction,
 			func() (mutation, *errors.Error) {
@@ -72,12 +66,12 @@ var responsesExportStartCmd = &cobra.Command{
 					resourceID: args[0],
 					planAfter:  req,
 					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						s, err := client.StartExport(ctx, &req)
+						st, err := client.StartExport(ctx, &req)
 						if err != nil {
 							return nil, err
 						}
-						started = s
-						return s, nil
+						started = st
+						return st, nil
 					},
 					human: func(data any) {
 						if fullOutput {
@@ -89,12 +83,12 @@ var responsesExportStartCmd = &cobra.Command{
 				}, nil
 			})
 
-		if !exportWait || dryRun || started.ProgressID == "" {
+		if !fv.Bool("wait") || dryRun || started.ProgressID == "" {
 			return
 		}
-		waitExport(cmd, args[0], started.ProgressID)
+		waitExport(cmd, args[0], started.ProgressID, fv.Dur("interval"), fv.Str("output"), fv.Bool("extract"))
 	},
-}
+}).build()
 
 func pollJob(cmd *cobra.Command, command, kind, progressID string, interval time.Duration, fetch func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error), onComplete func(ctx context.Context, renderer *output.Renderer, deps CommandDeps, start time.Time, status qualtrics.Job)) {
 	start := time.Now()
@@ -105,42 +99,45 @@ func pollJob(cmd *cobra.Command, command, kind, progressID string, interval time
 	}
 
 	ctx := cmd.Context()
-	for {
-		status, err := fetch(ctx, deps.Client)
-		if err != nil {
-			handleError(renderer, command, wrapError(err, kind+" failed"), start)
-			return
-		}
+	progress := func(status qualtrics.Job) {
 		if !jsonMode {
 			_, _ = fmt.Fprintf(os.Stderr, "\rprogress: %.0f%% (%s)   ", status.PercentComplete, status.Status)
 		}
-		switch status.Status {
-		case qualtrics.JobComplete:
-			if !jsonMode {
-				fmt.Fprintln(os.Stderr)
-			}
-			onComplete(ctx, renderer, deps, start, status)
-			return
-		case qualtrics.JobFailed:
-			handleError(renderer, command, errors.New(errors.APIError, fmt.Sprintf("%s %s failed", kind, progressID), errors.CatAPI, false, nil), start)
-			return
+	}
+	status, err := pollAdaptive(ctx, interval, func(ctx context.Context) (qualtrics.Job, bool, error) {
+		st, ferr := fetch(ctx, deps.Client)
+		if ferr != nil {
+			return st, false, ferr
 		}
-		select {
-		case <-ctx.Done():
+		progress(st)
+		return st, st.Status != qualtrics.JobInProgress, nil
+	})
+	if err != nil {
+		if ctx.Err() != nil {
 			handleError(renderer, command, errors.New(errors.NetworkTimeout, "canceled while waiting for "+kind, errors.CatNetwork, false, ctx.Err()), start)
 			return
-		case <-time.After(interval):
 		}
+		handleError(renderer, command, wrapError(err, kind+" failed"), start)
+		return
+	}
+	switch status.Status {
+	case qualtrics.JobComplete:
+		if !jsonMode {
+			fmt.Fprintln(os.Stderr)
+		}
+		onComplete(ctx, renderer, deps, start, status)
+	case qualtrics.JobFailed:
+		handleError(renderer, command, errors.New(errors.APIError, fmt.Sprintf("%s %s failed", kind, progressID), errors.CatAPI, false, nil), start)
 	}
 }
 
-func waitExport(cmd *cobra.Command, surveyID, progressID string) {
-	pollJob(cmd, "responses.export.wait", "export", progressID, exportInterval,
+func waitExport(cmd *cobra.Command, surveyID, progressID string, interval time.Duration, outputPath string, extract bool) {
+	pollJob(cmd, "responses.export.wait", "export", progressID, interval,
 		func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error) {
 			return client.GetExport(ctx, progressID)
 		},
 		func(ctx context.Context, renderer *output.Renderer, deps CommandDeps, start time.Time, status qualtrics.Job) {
-			payload, err := downloadExportPayload(ctx, deps.Client, progressID, surveyID)
+			payload, err := downloadExportPayload(ctx, deps.Client, progressID, surveyID, outputPath, extract)
 			if err != nil {
 				handleError(renderer, "responses.export.download", wrapError(err, "download failed"), start)
 				return
@@ -157,12 +154,85 @@ func waitExport(cmd *cobra.Command, surveyID, progressID string) {
 		})
 }
 
-func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progressID, surveyID string) (map[string]any, error) {
-	data, filename, err := client.DownloadExport(ctx, progressID)
+// downloadExportToFile streams an export payload into a temporary file in
+// dir, fsyncs it, and returns the byte count, temp path, and the filename
+// the server reported. The caller renames the temp file into place, so a
+// failed download never leaves a partial file at the final path.
+func downloadExportToTemp(ctx context.Context, client *qualtrics.Client, progressID, dir string) (n int64, tmpPath, filename string, err error) {
+	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
+	if err != nil {
+		return 0, "", "", err
+	}
+	tmpPath = tmp.Name()
+	counter := &countingWriter{w: tmp}
+	filename, err = client.DownloadExportToWriter(ctx, progressID, counter)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, "", "", err
+	}
+	return counter.n, tmpPath, filename, nil
+}
+
+// downloadExportToFile streams an export payload to path via a temporary
+// sibling file that is fsynced and renamed into place, so a failed download
+// never leaves a partial file at path.
+func downloadExportToFile(ctx context.Context, client *qualtrics.Client, progressID, path string) (int64, error) {
+	n, tmpPath, _, err := downloadExportToTemp(ctx, client, progressID, filepath.Dir(path))
+	if err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	return n, nil
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progressID, surveyID, outputPath string, extract bool) (map[string]any, error) {
+	if outputPath == "-" {
+		if jsonMode {
+			return nil, errors.New(errors.InvalidArguments, "cannot stream file bytes to stdout in --json mode; use -o <file>", errors.CatValidation, false, nil)
+		}
+		if extract {
+			return nil, errors.New(errors.InvalidArguments, "cannot use --extract when streaming to stdout; use -o <file>", errors.CatValidation, false, nil)
+		}
+		counter := &countingWriter{w: os.Stdout}
+		if _, err := client.DownloadExportToWriter(ctx, progressID, counter); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"progress_id": progressID,
+			"bytes":       counter.n,
+			"path":        "-",
+			"extracted":   false,
+		}, nil
+	}
+	dir := "."
+	if outputPath != "" {
+		dir = filepath.Dir(outputPath)
+	}
+	n, tmpPath, filename, err := downloadExportToTemp(ctx, client, progressID, dir)
 	if err != nil {
 		return nil, err
 	}
-	outPath := exportOutput
+	outPath := outputPath
 	if outPath == "" {
 		base := strings.TrimSuffix(filename, ".zip")
 		if base == "" {
@@ -173,24 +243,25 @@ func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progre
 		}
 		outPath = base + ".zip"
 	}
-	if err := writeFile(outPath, data); err != nil {
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return nil, err
 	}
-	if exportExtract {
+	if extract {
 		if err := extractZip(outPath); err != nil {
 			return nil, err
 		}
 	}
 	return map[string]any{
 		"progress_id": progressID,
-		"bytes":       len(data),
+		"bytes":       n,
 		"path":        outPath,
-		"extracted":   exportExtract,
+		"extracted":   extract,
 	}, nil
 }
 
-func pollImport(cmd *cobra.Command, progressID string) {
-	pollJob(cmd, "responses.import.wait", "import", progressID, importInterval,
+func pollImport(cmd *cobra.Command, progressID string, interval time.Duration) {
+	pollJob(cmd, "responses.import.wait", "import", progressID, interval,
 		func(ctx context.Context, client *qualtrics.Client) (qualtrics.Job, error) {
 			return client.GetImport(ctx, progressID)
 		},
@@ -208,34 +279,21 @@ func pollImport(cmd *cobra.Command, progressID string) {
 		})
 }
 
-var responsesExportStatusCmd = &cobra.Command{
-	Use:   "status <progressId>",
-	Short: "Check an export job",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		run(cmd.Context(), "responses.export.status", "failed to get export status",
-			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				return client.GetExport(ctx, args[0])
-			},
-			func(data any) {
-				if fullOutput {
-					printJSON(data)
-					return
-				}
-				s, _ := data.(qualtrics.ExportStatus)
-				fmt.Printf("status: %s (%.0f%% complete)\n", s.Status, s.PercentComplete)
-			})
-	},
-}
+var responsesExportStatusCmd = readSpec("status <progressId>", "Check an export job", 1, "responses.export.status", "failed to get export status",
+	func(ctx context.Context, client *qualtrics.Client, args []string) (any, error) {
+		return client.GetExport(ctx, args[0])
+	}, jobStatusHuman).build()
 
-var responsesExportDownloadCmd = &cobra.Command{
-	Use:   "download <progressId> -o <file.zip>",
-	Short: "Download a completed export",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+var responsesExportDownloadCmd = (&commandSpec{
+	Use: "download <progressId> -o <file.zip>", Short: "Download a completed export", Args: exactArgs(1),
+	Flags: []flagSpec{
+		strFlag("output", "o", "output file", ""),
+		boolFlag("extract", "unzip after download"),
+	},
+	Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
 		run(cmd.Context(), "responses.export.download", "failed to download export",
 			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				return downloadExportPayload(ctx, client, args[0], args[0])
+				return downloadExportPayload(ctx, client, args[0], args[0], fv.Str("output"), fv.Bool("extract"))
 			},
 			func(data any) {
 				if fullOutput {
@@ -246,30 +304,32 @@ var responsesExportDownloadCmd = &cobra.Command{
 				fmt.Printf("wrote %v bytes to %v\n", m["bytes"], m["path"])
 			})
 	},
-}
+}).build()
 
 var responsesImportCmd = &cobra.Command{
 	Use:   "import",
 	Short: "Manage response import jobs",
 }
 
-var responsesImportStartCmd = &cobra.Command{
-	Use:   "start <surveyId>",
-	Short: "Start a response import job",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+var responsesImportStartCmd = (&commandSpec{
+	Use: "start <surveyId>", Short: "Start a response import job", Args: exactArgs(1),
+	Flags: []flagSpec{
+		boolFlag("wait", "poll until complete"),
+		durFlag("interval", "poll interval for --wait", 5*time.Second),
+	},
+	Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
 		var started qualtrics.ImportStart
 		runMutation(cmd, "responses.import.start", "failed to start import", safety.TierRemoteAction,
 			func() (mutation, *errors.Error) {
 				return mutation{
 					resourceID: args[0],
 					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						s, err := client.StartImport(ctx, args[0])
+						st, err := client.StartImport(ctx, args[0])
 						if err != nil {
 							return nil, err
 						}
-						started = s
-						return s, nil
+						started = st
+						return st, nil
 					},
 					human: func(data any) {
 						if fullOutput {
@@ -281,58 +341,61 @@ var responsesImportStartCmd = &cobra.Command{
 				}, nil
 			})
 
-		if !importWait || dryRun || started.ProgressID == "" {
+		if !fv.Bool("wait") || dryRun || started.ProgressID == "" {
 			return
 		}
-		pollImport(cmd, started.ProgressID)
+		pollImport(cmd, started.ProgressID, fv.Dur("interval"))
 	},
+}).build()
+
+var responsesImportStatusCmd = readSpec("status <progressId>", "Check an import job", 1, "responses.import.status", "failed to get import status",
+	func(ctx context.Context, client *qualtrics.Client, args []string) (any, error) {
+		return client.GetImport(ctx, args[0])
+	}, jobStatusHuman).build()
+
+func jobStatusHuman(data any) {
+	if fullOutput {
+		printJSON(data)
+		return
+	}
+	s, _ := data.(qualtrics.Job)
+	fmt.Printf("status: %s (%.0f%% complete)\n", s.Status, s.PercentComplete)
 }
 
-var responsesImportStatusCmd = &cobra.Command{
-	Use:   "status <progressId>",
-	Short: "Check an import job",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
-		run(cmd.Context(), "responses.import.status", "failed to get import status",
-			func(ctx context.Context, client *qualtrics.Client) (any, error) {
-				return client.GetImport(ctx, args[0])
-			},
-			func(data any) {
-				if fullOutput {
-					printJSON(data)
-					return
-				}
-				s, _ := data.(qualtrics.ImportStatus)
-				fmt.Printf("status: %s (%.0f%% complete)\n", s.Status, s.PercentComplete)
-			})
-	},
+// uploadImportFromFile streams the payload file into the import job without
+// buffering it in memory.
+func uploadImportFromFile(ctx context.Context, client *qualtrics.Client, progressID, path string) error {
+	if path == "-" {
+		return client.UploadImportFromReader(ctx, progressID, os.Stdin, "stdin.csv")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("read payload %s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	return client.UploadImportFromReader(ctx, progressID, f, filepath.Base(path))
 }
 
-var responsesImportUploadCmd = &cobra.Command{
-	Use:   "upload <progressId> -f <responses.csv>",
-	Short: "Upload a response file for an import job",
-	Args:  cobra.ExactArgs(1),
-	Run: func(cmd *cobra.Command, args []string) {
+var responsesImportUploadCmd = (&commandSpec{
+	Use: "upload <progressId> -f <responses.csv>", Short: "Upload a response file for an import job", Args: exactArgs(1),
+	Flags: []flagSpec{strFlag("file", "f", "response file to upload", "")},
+	Run: func(cmd *cobra.Command, args []string, fv *flagValues) {
 		runMutation(cmd, "responses.import.upload", "failed to upload responses", safety.TierRemoteAction,
 			func() (mutation, *errors.Error) {
-				if importFile == "" {
+				if fv.Str("file") == "" {
 					return mutation{}, errors.New(errors.InvalidArguments, "-f <file> is required", errors.CatValidation, false, nil)
 				}
-				content, err := readPayload(importFile)
-				if err != nil {
-					return mutation{}, errors.New(errors.InvalidArguments, err.Error(), errors.CatValidation, false, err)
-				}
-				name := filepath.Base(importFile)
+				file := fv.Str("file")
 				return mutation{
 					resourceID: args[0],
 					do: func(ctx context.Context, client *qualtrics.Client) (any, error) {
-						return nil, client.UploadImport(ctx, args[0], content, name)
+						return nil, uploadImportFromFile(ctx, client, args[0], file)
 					},
 					human: func(data any) { fmt.Println("uploaded") },
 				}, nil
 			})
 	},
-}
+}).build()
 
 func extractZip(path string) error {
 	reader, err := zip.OpenReader(path)
@@ -341,10 +404,19 @@ func extractZip(path string) error {
 	}
 	defer func() { _ = reader.Close() }()
 	dir := strings.TrimSuffix(path, ".zip") + "_extracted"
+
+	type fileEntry struct {
+		f      *zip.File
+		target string
+	}
+	var files []fileEntry
 	for _, f := range reader.File {
 		target := filepath.Join(dir, f.Name)
 		if !strings.HasPrefix(target, filepath.Clean(dir)+string(filepath.Separator)) {
 			return fmt.Errorf("zip entry escapes output dir: %s", f.Name)
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
 		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o700); err != nil {
@@ -355,11 +427,35 @@ func extractZip(path string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
-		if err := extractZipEntry(f, target); err != nil {
-			return err
-		}
+		files = append(files, fileEntry{f, target})
 	}
-	return nil
+
+	const workers = 4
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	jobs := make(chan fileEntry)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if err := extractZipEntry(job.f, job.target); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, fe := range files {
+		jobs <- fe
+	}
+	close(jobs)
+	wg.Wait()
+	return firstErr
 }
 
 // extractZipEntry streams one entry into a temporary file next to target and
@@ -403,23 +499,4 @@ func init() {
 	responsesImportCmd.AddCommand(responsesImportStartCmd)
 	responsesImportCmd.AddCommand(responsesImportStatusCmd)
 	responsesImportCmd.AddCommand(responsesImportUploadCmd)
-
-	responsesExportStartCmd.Flags().StringVar(&exportFormat, "format", "csv", "export format: csv, json, spss, tsv")
-	responsesExportStartCmd.Flags().BoolVar(&exportUseLabels, "use-labels", false, "use choice text instead of coded values")
-	responsesExportStartCmd.Flags().StringVar(&exportTimeZone, "timezone", "", "time zone for dates")
-	responsesExportStartCmd.Flags().BoolVar(&exportCompress, "compress", false, "request compression")
-	responsesExportStartCmd.Flags().StringArrayVar(&exportBreakouts, "breakout-set", nil, "breakout set ID (repeatable)")
-	responsesExportStartCmd.Flags().StringVar(&exportSeen, "seen-unanswered-recode", "", "recoding value for seen but unanswered questions")
-	responsesExportStartCmd.Flags().BoolVar(&exportWait, "wait", false, "poll until complete, then download")
-	responsesExportStartCmd.Flags().DurationVar(&exportInterval, "interval", 5*time.Second, "poll interval for --wait")
-	responsesExportStartCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "output file for --wait")
-	responsesExportStartCmd.Flags().BoolVar(&exportExtract, "extract", false, "unzip after download")
-
-	responsesExportDownloadCmd.Flags().StringVarP(&exportOutput, "output", "o", "", "output file")
-	responsesExportDownloadCmd.Flags().BoolVar(&exportExtract, "extract", false, "unzip after download")
-
-	responsesImportStartCmd.Flags().BoolVar(&importWait, "wait", false, "poll until complete")
-	responsesImportStartCmd.Flags().DurationVar(&importInterval, "interval", 5*time.Second, "poll interval for --wait")
-
-	responsesImportUploadCmd.Flags().StringVarP(&importFile, "file", "f", "", "response file to upload")
 }

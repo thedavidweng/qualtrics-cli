@@ -89,29 +89,35 @@ type CommandDeps struct {
 }
 
 func newDeps(renderer *output.Renderer, command string, start time.Time) (CommandDeps, bool) {
+	fail := func(e *errors.Error) (CommandDeps, bool) {
+		handleError(renderer, command, e, start)
+		return CommandDeps{}, false
+	}
 	cfg, err := loadConfig()
 	if err != nil {
-		handleError(renderer, command, errors.New(errors.InternalError, "failed to load config", errors.CatInternal, false, err), start)
-		return CommandDeps{}, false
+		return fail(errors.New(errors.InternalError, "failed to load config", errors.CatInternal, false, err))
 	}
-
 	baseURL, err := cfg.BaseURL()
 	if err != nil {
-		handleError(renderer, command, errors.New(errors.AuthRequired, err.Error(), errors.CatAuth, false, nil), start)
-		return CommandDeps{}, false
+		return fail(errors.New(errors.AuthRequired, err.Error(), errors.CatAuth, false, nil))
 	}
-
 	token := cfg.Token()
 	if token == "" {
-		handleError(renderer, command, errors.New(errors.AuthRequired, "no API token configured; run `qualtrics auth set-token`", errors.CatAuth, false, nil), start)
-		return CommandDeps{}, false
+		return fail(errors.New(errors.AuthRequired, "no API token configured; run `qualtrics auth set-token`", errors.CatAuth, false, nil))
 	}
-
 	return CommandDeps{
 		Start:    start,
 		Renderer: renderer,
 		Client:   qualtrics.NewClient(baseURL, token, timeout),
 	}, true
+}
+
+func renderData(renderer *output.Renderer, command string, start time.Time, data any) bool {
+	if !jsonMode {
+		return false
+	}
+	renderer.RenderSuccess(output.NewEnvelope(command, profile, output.SchemaVersion, requestID, data, time.Since(start)))
+	return true
 }
 
 func runList[T any](ctx context.Context, command, failMsg string, fn func(context.Context, *qualtrics.Client) ([]T, *output.PaginationMeta, error), human func([]T)) {
@@ -147,9 +153,7 @@ func runLocal(command string, fn func() (any, *errors.Error), human func(any)) {
 		handleError(renderer, command, verr, start)
 		return
 	}
-	if jsonMode {
-		env := output.NewEnvelope(command, profile, output.SchemaVersion, requestID, data, time.Since(start))
-		renderer.RenderSuccess(env)
+	if renderData(renderer, command, start, data) {
 		return
 	}
 	human(data)
@@ -170,9 +174,7 @@ func run[T any](ctx context.Context, command, failMsg string, fn func(context.Co
 		return
 	}
 
-	if jsonMode {
-		env := output.NewEnvelope(command, profile, output.SchemaVersion, requestID, data, time.Since(start))
-		renderer.RenderSuccess(env)
+	if renderData(renderer, command, start, data) {
 		return
 	}
 	human(data)
@@ -207,11 +209,9 @@ func runMutation(cmd *cobra.Command, command, failMsg string, tier safety.Operat
 			"resource_id": m.resourceID,
 			"after":       m.planAfter,
 		}
-		if jsonMode {
-			renderer.RenderSuccess(output.NewEnvelope(command, profile, output.SchemaVersion, requestID, plan, time.Since(start)))
-			return
+		if !renderData(renderer, command, start, plan) {
+			printJSON(plan)
 		}
-		printJSON(plan)
 		return
 	}
 
@@ -233,25 +233,25 @@ func runMutation(cmd *cobra.Command, command, failMsg string, tier safety.Operat
 		return
 	}
 
-	if jsonMode {
-		renderer.RenderSuccess(output.NewEnvelope(command, profile, output.SchemaVersion, requestID, data, time.Since(start)))
+	if renderData(renderer, command, start, data) {
 		return
 	}
 	m.human(data)
 }
 
 func confirmDestructive(resourceID string, typedOnly bool) *errors.Error {
+	needConfirm := errors.New(errors.ConfirmationRequired, "destructive operation requires --confirm", errors.CatSafety, false, nil)
 	if jsonMode {
 		if confirm {
 			return nil
 		}
-		return errors.New(errors.ConfirmationRequired, "destructive operation requires --confirm", errors.CatSafety, false, nil)
+		return needConfirm
 	}
 	if confirm && !typedOnly {
 		return nil
 	}
 	if resourceID == "" {
-		return errors.New(errors.ConfirmationRequired, "destructive operation requires --confirm", errors.CatSafety, false, nil)
+		return needConfirm
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		if confirm {
