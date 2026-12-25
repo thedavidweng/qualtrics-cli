@@ -113,6 +113,10 @@ func pollJob(cmd *cobra.Command, command, kind, progressID string, interval time
 		return st, st.Status != qualtrics.JobInProgress, nil
 	})
 	if err != nil {
+		if ctx.Err() != nil {
+			handleError(renderer, command, errors.New(errors.NetworkTimeout, "canceled while waiting for "+kind, errors.CatNetwork, false, ctx.Err()), start)
+			return
+		}
 		handleError(renderer, command, wrapError(err, kind+" failed"), start)
 		return
 	}
@@ -150,17 +154,18 @@ func waitExport(cmd *cobra.Command, surveyID, progressID string, interval time.D
 		})
 }
 
-// downloadExportToFile streams an export payload to path via a temporary
-// sibling file that is fsynced and renamed into place, so a failed download
-// never leaves a partial file at path.
-func downloadExportToFile(ctx context.Context, client *qualtrics.Client, progressID, path string) (int64, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+// downloadExportToFile streams an export payload into a temporary file in
+// dir, fsyncs it, and returns the byte count, temp path, and the filename
+// the server reported. The caller renames the temp file into place, so a
+// failed download never leaves a partial file at the final path.
+func downloadExportToTemp(ctx context.Context, client *qualtrics.Client, progressID, dir string) (n int64, tmpPath, filename string, err error) {
+	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
 	if err != nil {
-		return 0, err
+		return 0, "", "", err
 	}
-	tmpPath := tmp.Name()
+	tmpPath = tmp.Name()
 	counter := &countingWriter{w: tmp}
-	_, err = client.DownloadExportToWriter(ctx, progressID, counter)
+	filename, err = client.DownloadExportToWriter(ctx, progressID, counter)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -169,13 +174,24 @@ func downloadExportToFile(ctx context.Context, client *qualtrics.Client, progres
 	}
 	if err != nil {
 		_ = os.Remove(tmpPath)
+		return 0, "", "", err
+	}
+	return counter.n, tmpPath, filename, nil
+}
+
+// downloadExportToFile streams an export payload to path via a temporary
+// sibling file that is fsynced and renamed into place, so a failed download
+// never leaves a partial file at path.
+func downloadExportToFile(ctx context.Context, client *qualtrics.Client, progressID, path string) (int64, error) {
+	n, tmpPath, _, err := downloadExportToTemp(ctx, client, progressID, filepath.Dir(path))
+	if err != nil {
 		return 0, err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return 0, err
 	}
-	return counter.n, nil
+	return n, nil
 }
 
 type countingWriter struct {
@@ -190,21 +206,42 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 
 func downloadExportPayload(ctx context.Context, client *qualtrics.Client, progressID, surveyID, outputPath string, extract bool) (map[string]any, error) {
-	// Resolve the output path before streaming so the temp sibling lands in
-	// the right directory; the server-provided filename is needed for the
-	// default, so probe it with the first streaming download directly.
+	if outputPath == "-" {
+		if jsonMode {
+			return nil, errors.New(errors.InvalidArguments, "cannot stream file bytes to stdout in --json mode; use -o <file>", errors.CatValidation, false, nil)
+		}
+		counter := &countingWriter{w: os.Stdout}
+		if _, err := client.DownloadExportToWriter(ctx, progressID, counter); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"progress_id": progressID,
+			"bytes":       counter.n,
+			"path":        "-",
+			"extracted":   false,
+		}, nil
+	}
+	dir := "."
+	if outputPath != "" {
+		dir = filepath.Dir(outputPath)
+	}
+	n, tmpPath, filename, err := downloadExportToTemp(ctx, client, progressID, dir)
+	if err != nil {
+		return nil, err
+	}
 	outPath := outputPath
 	if outPath == "" {
-		outPath = progressID
-		if surveyID != "" && surveyID != progressID {
-			outPath = surveyID + "_" + progressID
+		base := strings.TrimSuffix(filename, ".zip")
+		if base == "" {
+			base = progressID
+			if surveyID != "" && surveyID != progressID {
+				base = surveyID + "_" + progressID
+			}
 		}
+		outPath = base + ".zip"
 	}
-	if !strings.HasSuffix(outPath, ".zip") {
-		outPath += ".zip"
-	}
-	n, err := downloadExportToFile(ctx, client, progressID, outPath)
-	if err != nil {
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return nil, err
 	}
 	if extract {
