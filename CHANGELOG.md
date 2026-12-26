@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.8](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.7...v0.2.8) (2026-12-25)
+
+
+### Performance
+
+* **qsf:** replace regex parser with lexer, restructure compiler pipeline ([#64](https://github.com/thedavidweng/qualtrics-cli/issues/64)) ([0939046](https://github.com/thedavidweng/qualtrics-cli/commit/0939046d678e7688e4b200241fe3a7949eda748f))
+* stream envelope decode and parallelize offset pagination ([#61](https://github.com/thedavidweng/qualtrics-cli/issues/61)) ([c344623](https://github.com/thedavidweng/qualtrics-cli/commit/c344623c898509448f2bdea9861ca42a117dc972))
+
 ## [0.2.7](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.6...v0.2.7) (2026-12-13)
 
 
