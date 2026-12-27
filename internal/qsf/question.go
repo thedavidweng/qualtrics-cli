@@ -110,12 +110,12 @@ func emitValidation(q *QuestionSpec, qt string, shared *emitShared) map[string]a
 	return shared.validationOff
 }
 
-func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *LogicCondition, shared *emitShared) map[string]any {
+func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *LogicCondition, shared *emitShared, qDesc string, qDescBox any) map[string]any {
 	qidNum := t.qidNum
 	qid := t.qid
 	tag := q.Label
 	if tag == "" {
-		tag = "Q" + emitItoa(qidNum)
+		tag = emitQTag(qidNum)
 	}
 
 	ti, ok := questionTypes[q.Type]
@@ -130,25 +130,27 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 		}
 	}
 
-	qDesc := q.Text
-	if len(qDesc) > 99 {
-		qDesc = qDesc[:99]
-	}
-
 	langDict := buildLanguageDict(q)
 	var langVal any = langDict
 	if len(langDict) == 0 {
-		langVal = shared.emptyList
+		langVal = shared.emptyListAny
+	}
+
+	var qTextBox any
+	if qText == qDesc {
+		qTextBox = qDescBox
+	} else {
+		qTextBox = qText
 	}
 
 	payload := make(map[string]any, 20)
-	payload["QuestionText"] = emitBox(shared, qText)
-	payload["DataExportTag"] = emitBox(shared, tag)
+	payload["QuestionText"] = qTextBox
+	payload["DataExportTag"] = tag
 	payload["QuestionType"] = emitBox(shared, ti.qt)
 	payload["Selector"] = emitBox(shared, ti.sel)
 	payload["DataVisibility"] = shared.dataVisibility
 	payload["Configuration"] = shared.configUseText
-	payload["QuestionDescription"] = emitBox(shared, qDesc)
+	payload["QuestionDescription"] = qDescBox
 	payload["Validation"] = emitValidation(q, ti.qt, shared)
 	payload["Language"] = langVal
 	payload["NextChoiceId"] = 1
@@ -160,15 +162,15 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 
 	if ti.qt == "MC" || ti.qt == "RO" {
 		if q.CarryFrom != "" {
-			payload["Choices"] = shared.emptyList
-			payload["ChoiceOrder"] = shared.emptyList
+			payload["Choices"] = shared.emptyListAny
+			payload["ChoiceOrder"] = shared.emptyListAny
 			payload["NextChoiceId"] = 1
 			payload["DynamicChoices"] = map[string]any{
 				"DynamicType": "ChoiceGroup",
 				"Locator":     "q://" + q.CarryFrom + "/ChoiceGroup/SelectedChoices",
 				"Type":        "Dynamic",
 			}
-			payload["DynamicChoicesData"] = shared.emptyList
+			payload["DynamicChoicesData"] = shared.emptyListAny
 		} else {
 			choiceDict := make(map[string]any, len(q.Choices))
 			choiceOrder := make([]string, len(q.Choices))
@@ -179,13 +181,13 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 				exclusive := q.ExclusiveChoices[i+1]
 				switch {
 				case textEntry && exclusive:
-					entry = map[string]any{"Display": emitBox(shared, c), "TextEntry": "true", "ExclusiveAnswer": true}
+					entry = map[string]any{"Display": c, "TextEntry": "true", "ExclusiveAnswer": true}
 				case textEntry:
-					entry = map[string]any{"Display": emitBox(shared, c), "TextEntry": "true"}
+					entry = map[string]any{"Display": c, "TextEntry": "true"}
 				case exclusive:
-					entry = map[string]any{"Display": emitBox(shared, c), "ExclusiveAnswer": true}
+					entry = map[string]any{"Display": c, "ExclusiveAnswer": true}
 				default:
-					entry = map[string]any{"Display": emitBox(shared, c)}
+					entry = map[string]any{"Display": c}
 				}
 				choiceDict[key] = entry
 				choiceOrder[i] = key
@@ -193,7 +195,7 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 			payload["Choices"] = choiceDict
 			payload["ChoiceOrder"] = choiceOrder
 			payload["NextChoiceId"] = len(q.Choices) + 1
-			payload["DynamicChoicesData"] = shared.emptyList
+			payload["DynamicChoicesData"] = shared.emptyListAny
 		}
 	}
 
@@ -208,9 +210,9 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 			key := emitItoa(i + 1)
 			var entry map[string]any
 			if q.ExclusiveChoices[i+1] {
-				entry = map[string]any{"Display": emitBox(shared, r), "ExclusiveAnswer": true}
+				entry = map[string]any{"Display": r, "ExclusiveAnswer": true}
 			} else {
-				entry = map[string]any{"Display": emitBox(shared, r), "ExclusiveAnswer": false}
+				entry = map[string]any{"Display": r, "ExclusiveAnswer": false}
 			}
 			choices[key] = entry
 			choiceOrder[i] = key
@@ -220,7 +222,7 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 		answerOrder := make([]string, len(q.Scale))
 		for i, s := range q.Scale {
 			key := emitItoa(i + 1)
-			answers[key] = map[string]any{"Display": emitBox(shared, s)}
+			answers[key] = map[string]any{"Display": s}
 			answerOrder[i] = key
 		}
 
@@ -231,7 +233,7 @@ func emitQuestionPayload(q *QuestionSpec, t questionTriple, blockDisplayLogic *L
 		payload["AnswerOrder"] = answerOrder
 		payload["NextChoiceId"] = len(q.Rows) + 1
 		payload["NextAnswerId"] = len(q.Scale) + 1
-		payload["GradingData"] = shared.emptyList
+		payload["GradingData"] = shared.emptyListAny
 		payload["ChoiceDataExportTags"] = false
 		payload["Configuration"] = shared.matrixConfig
 	}

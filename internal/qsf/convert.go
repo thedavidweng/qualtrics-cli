@@ -78,10 +78,6 @@ func scanFormatDefinition(entry qsfSurveyEntry, blocks, questions map[string]jso
 	}
 	size += len(flow) + len(options) + size/4
 	buf := make([]byte, 0, size)
-	writeQuoted := func(s string) {
-		q, _ := json.Marshal(s)
-		buf = append(buf, q...)
-	}
 	writeRaw := func(raw json.RawMessage, depth int) {
 		if len(raw) == 0 {
 			buf = append(buf, "null"...)
@@ -102,7 +98,7 @@ func scanFormatDefinition(entry qsfSurveyEntry, blocks, questions map[string]jso
 		buf = append(buf, '{', '\n')
 		for idx, k := range keys {
 			buf = appendIndentN(buf, depth+1)
-			writeQuoted(k)
+			buf = appendJSONString(buf, k)
 			buf = append(buf, ':', ' ')
 			writeRaw(m[k], depth+1)
 			if idx < len(keys)-1 {
@@ -117,11 +113,11 @@ func scanFormatDefinition(entry qsfSurveyEntry, blocks, questions map[string]jso
 	buf = append(buf, '{', '\n')
 	buf = appendIndentN(buf, 1)
 	buf = append(buf, `"SurveyID": `...)
-	writeQuoted(entry.SurveyID)
+	buf = appendJSONString(buf, entry.SurveyID)
 	buf = append(buf, ',', '\n')
 	buf = appendIndentN(buf, 1)
 	buf = append(buf, `"SurveyName": `...)
-	writeQuoted(entry.SurveyName)
+	buf = appendJSONString(buf, entry.SurveyName)
 	buf = append(buf, ',', '\n')
 	buf = appendIndentN(buf, 1)
 	buf = append(buf, `"Blocks": `...)

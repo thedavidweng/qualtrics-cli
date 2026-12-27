@@ -52,7 +52,7 @@ func shortText(s string, n int) string {
 }
 
 func validateSpec(spec *SurveySpec) {
-	seenLabels := make(map[string]string)
+	var seenLabels map[string]string
 	for _, block := range spec.Blocks {
 		for _, q := range block.Questions {
 			if q.IsPageBreak {
@@ -114,6 +114,9 @@ func validateSpec(spec *SurveySpec) {
 					b.WriteString("); export tags must be unique")
 					spec.Warnings = append(spec.Warnings, b.String())
 				} else {
+					if seenLabels == nil {
+						seenLabels = make(map[string]string)
+					}
 					seenLabels[q.Label] = name
 				}
 			}
@@ -144,10 +147,13 @@ func validateSpec(spec *SurveySpec) {
 		}
 	}
 
-	likertLabels := make(map[string]int)
+	var likertLabels map[string]int
 	for _, block := range spec.Blocks {
 		for _, q := range block.Questions {
 			if !q.IsPageBreak && q.Type == "likert" && q.Label != "" {
+				if likertLabels == nil {
+					likertLabels = make(map[string]int)
+				}
 				likertLabels["@"+q.Label] = len(q.Rows)
 			}
 		}
