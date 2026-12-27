@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.9](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.8...v0.2.9) (2026-12-27)
+
+
+### Performance
+
+* **qsf:** reduce emission and formatting overhead ([#68](https://github.com/thedavidweng/qualtrics-cli/issues/68)) ([e6c6af9](https://github.com/thedavidweng/qualtrics-cli/commit/e6c6af9f2b9d24ca050f1402da936c52532752d7))
+* **qualtrics:** accelerate client scanning and pagination ([#66](https://github.com/thedavidweng/qualtrics-cli/issues/66)) ([d8c8b69](https://github.com/thedavidweng/qualtrics-cli/commit/d8c8b69ddeed9a783da2acd5fd852b6f02710ece))
+* stream output rendering and harden config store ([#65](https://github.com/thedavidweng/qualtrics-cli/issues/65)) ([086868d](https://github.com/thedavidweng/qualtrics-cli/commit/086868daf5aae8a801f12feefcf6339c9840855b))
+
 ## [0.2.8](https://github.com/thedavidweng/qualtrics-cli/compare/v0.2.7...v0.2.8) (2026-12-25)
 
 
