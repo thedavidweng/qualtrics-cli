@@ -7,13 +7,22 @@ import (
 	"time"
 )
 
-// emitNumStr caches small integer strings to avoid repeated strconv.Itoa
-// allocations in hot emission loops.
-var emitNumStr [1024]string
+// emitNumStr and the keyed tables cache small integer strings to avoid
+// repeated concatenation allocations in hot emission loops.
+var (
+	emitNumStr    [1024]string
+	emitQIDStr    [1024]string
+	emitQTagStr   [1024]string
+	emitFlowIDStr [1024]string
+)
 
 func init() {
 	for i := range emitNumStr {
-		emitNumStr[i] = strconv.Itoa(i)
+		num := strconv.Itoa(i)
+		emitNumStr[i] = num
+		emitQIDStr[i] = "QID" + num
+		emitQTagStr[i] = "Q" + num
+		emitFlowIDStr[i] = "FL_" + num
 	}
 }
 
@@ -25,7 +34,24 @@ func emitItoa(n int) string {
 }
 
 func emitQID(n int) string {
+	if n >= 0 && n < len(emitQIDStr) {
+		return emitQIDStr[n]
+	}
 	return "QID" + emitItoa(n)
+}
+
+func emitQTag(n int) string {
+	if n >= 0 && n < len(emitQTagStr) {
+		return emitQTagStr[n]
+	}
+	return "Q" + emitItoa(n)
+}
+
+func emitFlowID(n int) string {
+	if n >= 0 && n < len(emitFlowIDStr) {
+		return emitFlowIDStr[n]
+	}
+	return "FL_" + emitItoa(n)
 }
 
 // emitShared holds immutable payload fragments shared across questions in a
@@ -42,10 +68,11 @@ type emitShared struct {
 	skin             map[string]any
 	pageBreakElement map[string]any
 	emptyList        []any
+	emptyListAny     any
 }
 
 func emitNewShared() *emitShared {
-	return &emitShared{
+	shared := &emitShared{
 		dataVisibility: map[string]any{"Private": false, "Hidden": false},
 		configUseText:  map[string]any{"QuestionDescriptionOption": "UseText"},
 		validationOn: map[string]any{"Settings": map[string]any{
@@ -72,6 +99,8 @@ func emitNewShared() *emitShared {
 		pageBreakElement: map[string]any{"Type": "Page Break"},
 		emptyList:        []any{},
 	}
+	shared.emptyListAny = shared.emptyList
+	return shared
 }
 
 // emitBox interns a string as a pre-boxed interface value once per build;
@@ -161,11 +190,13 @@ func emitNormalize(survey *SurveySpec) *SurveySpec {
 				nq.DisplayLogic = emitCloneLogicCondition(q.DisplayLogic)
 				nq.SkipLogic = emitCloneSkipRules(q.SkipLogic)
 				nq.Choices = append([]string{}, q.Scale...)
-				nq.TextTranslations = map[string]string{}
-				nq.ChoiceTranslations = map[string]map[int]string{}
-				nq.RowTranslations = map[string]map[int]string{}
-				nq.ScaleTranslations = map[string][]string{}
-				maps.Copy(nq.TextTranslations, q.TextTranslations)
+				if len(q.TextTranslations) > 0 || len(q.RowTranslations) > 0 {
+					nq.TextTranslations = make(map[string]string, len(q.TextTranslations)+len(q.RowTranslations))
+					maps.Copy(nq.TextTranslations, q.TextTranslations)
+				}
+				if len(q.ScaleTranslations) > 0 {
+					nq.ChoiceTranslations = make(map[string]map[int]string, len(q.ScaleTranslations))
+				}
 				for lang, rows := range q.RowTranslations {
 					if rt, ok := rows[i+1]; ok {
 						stem := q.TextTranslations[lang]
@@ -268,11 +299,11 @@ func emitResolveLabels(allTriples []questionTriple, blocksData []*blockData) []s
 	seenBase := make(map[string]bool)
 	for _, t := range allTriples {
 		if t.question.Label != "" {
-			labelToQID[t.question.Label] = emitQID(t.qidNum)
+			labelToQID[t.question.Label] = t.qid
 		}
 		if base := t.question.LikertBase; base != "" && !seenBase[base] {
 			seenBase[base] = true
-			labelToQID[base] = emitQID(t.qidNum)
+			labelToQID[base] = t.qid
 		}
 	}
 
@@ -369,13 +400,13 @@ func emitFlowPayload(blocksData []*blockData) map[string]any {
 			flowItems = append(flowItems, map[string]any{
 				"ID":     bd.id,
 				"Type":   "Standard",
-				"FlowID": "FL_" + emitItoa(flowCounter),
+				"FlowID": emitFlowID(flowCounter),
 			})
 			flowCounter++
 		case bd.branchLogic != nil:
-			branchFlowID := "FL_" + emitItoa(flowCounter)
+			branchFlowID := emitFlowID(flowCounter)
 			flowCounter++
-			nestedFlowID := "FL_" + emitItoa(flowCounter)
+			nestedFlowID := emitFlowID(flowCounter)
 			flowCounter++
 			flowItems = append(flowItems, map[string]any{
 				"Type":        "Branch",
@@ -395,7 +426,7 @@ func emitFlowPayload(blocksData []*blockData) map[string]any {
 			flowItems = append(flowItems, map[string]any{
 				"ID":       bd.id,
 				"Type":     "Block",
-				"FlowID":   "FL_" + emitItoa(flowCounter),
+				"FlowID":   emitFlowID(flowCounter),
 				"Autofill": []any{},
 			})
 			flowCounter++
@@ -422,14 +453,13 @@ func emitElementBoxed(shared *emitShared, surveyID, element, primary string, sec
 	}
 }
 
-// emitElementSQ emits an SQ element, interning the repeating secondary
-// (question description) strings instead of boxing them per call.
-func emitElementSQ(shared *emitShared, surveyID, primary, secondary string, payload any) map[string]any {
+// emitElementSQ emits an SQ element using caller-supplied boxed values.
+func emitElementSQ(shared *emitShared, surveyID, primary string, secondary, payload any) map[string]any {
 	return map[string]any{
 		"SurveyID":           emitBox(shared, surveyID),
 		"Element":            emitBox(shared, "SQ"),
 		"PrimaryAttribute":   emitBox(shared, primary),
-		"SecondaryAttribute": emitBox(shared, secondary),
+		"SecondaryAttribute": secondary,
 		"TertiaryAttribute":  nil,
 		"Payload":            payload,
 	}
@@ -485,8 +515,8 @@ func BuildQSF(survey *SurveySpec) (map[string]any, error) {
 		emitItoa(len(allTriples)), nil, nil)
 	rsElement := emitElementBoxed(shared, surveyID, "RS", rsID, "Default Response Set", nil, nil)
 	scoElement := emitElementBoxed(shared, surveyID, "SCO", "Scoring", nil, nil, map[string]any{
-		"ScoringCategories":            shared.emptyList,
-		"ScoringCategoryGroups":        shared.emptyList,
+		"ScoringCategories":            shared.emptyListAny,
+		"ScoringCategoryGroups":        shared.emptyListAny,
 		"ScoringSummaryCategory":       nil,
 		"ScoringSummaryAfterQuestions": 0,
 		"ScoringSummaryAfterSurvey":    0,
@@ -520,13 +550,13 @@ func BuildQSF(survey *SurveySpec) (map[string]any, error) {
 
 	if len(survey.ExtraLanguages) > 0 {
 		avail := make(map[string]any, len(survey.ExtraLanguages)+1)
-		avail[survey.Language] = shared.emptyList
+		avail[survey.Language] = shared.emptyListAny
 		for _, el := range survey.ExtraLanguages {
-			avail[el] = shared.emptyList
+			avail[el] = shared.emptyListAny
 		}
 		soPayload["AvailableLanguages"] = avail
-		soPayload["HiddenLanguages"] = shared.emptyList
-		soPayload["CustomLanguages"] = shared.emptyList
+		soPayload["HiddenLanguages"] = shared.emptyListAny
+		soPayload["CustomLanguages"] = shared.emptyListAny
 		soPayload["MetaDataTranslations"] = map[string]any{}
 	}
 
@@ -538,9 +568,10 @@ func BuildQSF(survey *SurveySpec) (map[string]any, error) {
 		if len(qDesc) > 99 {
 			qDesc = qDesc[:99]
 		}
+		qDescBox := any(qDesc)
 		sqElements = append(sqElements, emitElementSQ(shared, surveyID,
-			t.qid, qDesc,
-			emitQuestionPayload(t.question, t, t.blockDisplayLogic, shared)))
+			t.qid, qDescBox,
+			emitQuestionPayload(t.question, t, t.blockDisplayLogic, shared, qDesc, qDescBox)))
 	}
 
 	statElement := emitElementBoxed(shared, surveyID, "STAT", "Survey Statistics", nil, nil,

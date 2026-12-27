@@ -49,6 +49,25 @@ func scanStringEnd(d []byte, i int) int {
 	}
 }
 
+func scanStringEndFast(d []byte, i int) int {
+	j := i + 1
+	for {
+		k := bytes.IndexByte(d[j:], '"')
+		if k < 0 {
+			return -1
+		}
+		p := j + k
+		n := 0
+		for d[p-1-n] == '\\' {
+			n++
+		}
+		if n%2 == 0 {
+			return p + 1
+		}
+		j = p + 1
+	}
+}
+
 // scanValidStringContent validates raw string content the way encoding/json
 // does: no unescaped control characters and only valid escape sequences.
 func scanValidStringContent(c []byte) bool {
@@ -106,6 +125,18 @@ done:
 		return i
 	}
 	return -1
+}
+
+func scanTokenEndFast(d []byte, i int) int {
+	for i < len(d) {
+		switch d[i] {
+		case ',', '}', ']', ' ', '\t', '\n', '\r':
+			return i
+		default:
+			i++
+		}
+	}
+	return i
 }
 
 func scanValidNumber(tok []byte) bool {
@@ -317,16 +348,63 @@ func scanItems(arr []byte, fn func(val []byte) bool) bool {
 	}
 }
 
+const jsonHexDigits = "0123456789abcdef"
+
+func appendJSONString(dst []byte, src string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := 0; i < len(src); {
+		if b := src[i]; b < utf8.RuneSelf {
+			if b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
+				i++
+				continue
+			}
+			dst = append(dst, src[start:i]...)
+			switch b {
+			case '\\', '"':
+				dst = append(dst, '\\', b)
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				dst = append(dst, '\\', 'u', '0', '0', jsonHexDigits[b>>4], jsonHexDigits[b&0xF])
+			}
+			i++
+			start = i
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(src[i:])
+		if c == utf8.RuneError && size == 1 {
+			dst = append(dst, src[start:i]...)
+			dst = append(dst, "\ufffd"...)
+			i += size
+			start = i
+			continue
+		}
+		if c == '\u2028' || c == '\u2029' {
+			dst = append(dst, src[start:i]...)
+			dst = append(dst, '\\', 'u', '2', '0', '2', jsonHexDigits[c&0xF])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	dst = append(dst, src[start:]...)
+	dst = append(dst, '"')
+	return dst
+}
+
 // scanUnescape decodes a JSON string's quoted content.
 func scanUnescape(content []byte) (string, bool) {
-	hasEsc := false
-	for _, c := range content {
-		if c == '\\' {
-			hasEsc = true
-			break
-		}
-	}
-	if !hasEsc {
+	if bytes.IndexByte(content, '\\') < 0 {
 		return string(content), true
 	}
 	out := make([]byte, 0, len(content))
@@ -404,14 +482,7 @@ func scanHex4(d []byte) (rune, bool) {
 // scanKeyEqual reports whether the raw quoted key content equals want after
 // unescaping, without allocating in the common no-escape case.
 func scanKeyEqual(raw []byte, want string) bool {
-	hasEsc := false
-	for _, c := range raw {
-		if c == '\\' {
-			hasEsc = true
-			break
-		}
-	}
-	if !hasEsc {
+	if bytes.IndexByte(raw, '\\') < 0 {
 		return string(raw) == want
 	}
 	s, ok := scanUnescape(raw)
@@ -439,7 +510,7 @@ func scanFormatValue(dst, d []byte, i, depth int) (out []byte, end int) {
 	i = scanWS(d, i)
 	switch d[i] {
 	case '"':
-		end := scanStringEnd(d, i)
+		end := scanStringEndFast(d, i)
 		return append(dst, d[i:end]...), end
 	case '{':
 		i = scanWS(d, i+1)
@@ -449,7 +520,7 @@ func scanFormatValue(dst, d []byte, i, depth int) (out []byte, end int) {
 		dst = append(dst, '{', '\n')
 		for {
 			i = scanWS(d, i)
-			keyEnd := scanStringEnd(d, i)
+			keyEnd := scanStringEndFast(d, i)
 			dst = appendIndentN(dst, depth+1)
 			dst = append(dst, d[i:keyEnd]...)
 			dst = append(dst, ':', ' ')
@@ -486,7 +557,7 @@ func scanFormatValue(dst, d []byte, i, depth int) (out []byte, end int) {
 			return append(dst, ']'), i + 1
 		}
 	}
-	end = scanTokenEnd(d, i)
+	end = scanTokenEndFast(d, i)
 	return append(dst, d[i:end]...), end
 }
 
@@ -510,9 +581,13 @@ func scanHasControlByte(c []byte) bool {
 	return false
 }
 
+const indentSpaces = "                                                                "
+
 func appendIndentN(dst []byte, depth int) []byte {
-	for range depth {
-		dst = append(dst, ' ', ' ')
+	n := depth * 2
+	for n >= len(indentSpaces) {
+		dst = append(dst, indentSpaces...)
+		n -= len(indentSpaces)
 	}
-	return dst
+	return append(dst, indentSpaces[:n]...)
 }

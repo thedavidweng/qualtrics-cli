@@ -88,6 +88,43 @@ func TestScanStrDecodes(t *testing.T) {
 	}
 }
 
+func TestAppendJSONStringMatchesEncodingJSON(t *testing.T) {
+	cases := []string{
+		"",
+		"plain ASCII key",
+		"quote\"backslash\\slash/",
+		"html<&>chars",
+		"line\ntab\tnul\x00del\x7f",
+		"unicode é😀\u2028\u2029",
+		string([]byte{'a', 0xff, 'b', 0x80}),
+	}
+	for _, s := range cases {
+		want, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := appendJSONString(nil, s); !bytes.Equal(got, want) {
+			t.Fatalf("appendJSONString(%q) = %q, want %q", s, got, want)
+		}
+	}
+
+	r := rand.New(rand.NewSource(2))
+	for iter := 0; iter < 10000; iter++ {
+		buf := make([]byte, r.Intn(24))
+		for i := range buf {
+			buf[i] = byte(r.Intn(256))
+		}
+		s := string(buf)
+		want, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := appendJSONString(nil, s); !bytes.Equal(got, want) {
+			t.Fatalf("appendJSONString random %q = %q, want %q", s, got, want)
+		}
+	}
+}
+
 func TestScanZeroCopyRoundTrip(t *testing.T) {
 	input := []byte(`{"SurveyEntry": {"SurveyID": "SV_x"}, "SurveyElements": [{"Element": "SQ", "Payload": {"QuestionID": "QID1"}}]}`)
 	var payloads [][]byte

@@ -27,7 +27,7 @@ func hasPrefixFold(s, prefix string) bool {
 }
 
 func parseCommaList(raw string) []string {
-	var out []string
+	out := make([]string, 0, strings.Count(raw, ",")+1)
 	for p := range strings.SplitSeq(raw, ",") {
 		ps := strings.TrimSpace(p)
 		if ps != "" {
@@ -114,36 +114,25 @@ type trackedItem struct {
 	index int
 }
 
-func fillEmptyQuestion(q *QuestionSpec, text, qtype string, required bool) {
-	lower := true
-	for i := 0; i < len(qtype); i++ {
-		if c := qtype[i]; c >= 'A' && c <= 'Z' {
-			lower = false
-			break
+func toLowerASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			return strings.ToLower(s)
 		}
 	}
-	if !lower {
-		qtype = strings.ToLower(qtype)
-	}
+	return s
+}
+
+func fillEmptyQuestion(q *QuestionSpec, text, qtype string, required bool) {
 	q.Text = text
-	q.Type = qtype
+	q.Type = toLowerASCII(qtype)
 	q.Required = required
 }
 
 func newEmptyQuestion(text, qtype string, required bool) *QuestionSpec {
-	lower := true
-	for i := 0; i < len(qtype); i++ {
-		if c := qtype[i]; c >= 'A' && c <= 'Z' {
-			lower = false
-			break
-		}
-	}
-	if !lower {
-		qtype = strings.ToLower(qtype)
-	}
 	return &QuestionSpec{
 		Text:     text,
-		Type:     qtype,
+		Type:     toLowerASCII(qtype),
 		Required: required,
 	}
 }
