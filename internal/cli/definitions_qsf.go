@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -113,11 +112,7 @@ No API access required.`,
 					base := strings.TrimSuffix(args[0], ".md")
 					outPath = base + ".qsf"
 				}
-				jsonBytes, err := json.MarshalIndent(data, "", "  ")
-				if err != nil {
-					return nil, errors.New(errors.InternalError, err.Error(), errors.CatInternal, false, err)
-				}
-				if err := os.WriteFile(outPath, jsonBytes, 0o600); err != nil {
+				if _, err := writeJSONAtomic(outPath, data); err != nil {
 					return nil, errors.New(errors.InternalError, err.Error(), errors.CatInternal, false, err)
 				}
 				totalQ := 0

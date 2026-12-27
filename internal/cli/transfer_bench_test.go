@@ -171,6 +171,40 @@ func BenchmarkPollJobDetectionLatency(b *testing.B) {
 	})
 }
 
+func BenchmarkPrintJSON(b *testing.B) {
+	items := make([]map[string]any, 200)
+	for i := range items {
+		items[i] = map[string]any{
+			"id":       fmt.Sprintf("QID%04d", i),
+			"question": "How satisfied are you with this benchmark payload?",
+			"type":     "MC",
+			"position": i,
+			"enabled":  true,
+		}
+	}
+	payload := map[string]any{
+		"survey_id":   "SV_benchmark",
+		"survey_name": "Benchmark payload",
+		"items":       items,
+		"meta":        map[string]any{"count": len(items), "schema": 1},
+	}
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	oldStdout := os.Stdout
+	os.Stdout = devNull
+	defer func() {
+		os.Stdout = oldStdout
+		_ = devNull.Close()
+	}()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		printJSON(payload)
+	}
+}
+
 // serialExtractZip replicates the pre-refactor sequential extraction loop.
 func serialExtractZip(path string) error {
 	reader, err := zip.OpenReader(path)
