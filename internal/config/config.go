@@ -3,8 +3,11 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 type Profile struct {
@@ -22,6 +25,20 @@ type Config struct {
 
 	ProfileName string   `yaml:"-"`
 	Active      *Profile `yaml:"-"`
+}
+
+type rawConfig struct {
+	DefaultProfile *string                `yaml:"default_profile"`
+	Profiles       map[string]*rawProfile `yaml:"profiles"`
+}
+
+type rawProfile struct {
+	Datacenter *string `yaml:"datacenter"`
+	AuthMethod *string `yaml:"auth_method"`
+	Token      *string `yaml:"token"`
+	BaseURL    *string `yaml:"base_url"`
+	Timeout    any     `yaml:"timeout"`
+	ReadOnly   *bool   `yaml:"read_only"`
 }
 
 func defaults() *Config {
@@ -57,47 +74,42 @@ func applyFileFromPath(cfg *Config, path string) error {
 		}
 		return fmt.Errorf("read config %s: %w", path, err)
 	}
-	raw := map[string]any{}
-	if err := yamlUnmarshal(data, &raw); err != nil {
+	var raw rawConfig
+	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("parse config %s: %w", path, err)
 	}
 	applyFile(cfg, raw)
 	return nil
 }
 
-func applyFile(cfg *Config, raw map[string]any) {
-	if v, ok := raw["default_profile"].(string); ok && v != "" {
-		cfg.DefaultProfile = v
+func applyFile(cfg *Config, raw rawConfig) {
+	if raw.DefaultProfile != nil && *raw.DefaultProfile != "" {
+		cfg.DefaultProfile = *raw.DefaultProfile
 	}
-	profiles, ok := raw["profiles"].(map[string]any)
-	if !ok {
-		return
-	}
-	for name, p := range profiles {
-		fields, ok := p.(map[string]any)
-		if !ok {
+	for name, p := range raw.Profiles {
+		if p == nil {
 			continue
 		}
 		prof := cfg.ensureProfile(name)
-		if v, ok := fields["datacenter"].(string); ok {
-			prof.Datacenter = v
+		if p.Datacenter != nil {
+			prof.Datacenter = *p.Datacenter
 		}
-		if v, ok := fields["auth_method"].(string); ok {
-			prof.AuthMethod = v
+		if p.AuthMethod != nil {
+			prof.AuthMethod = *p.AuthMethod
 		}
-		if v, ok := fields["token"].(string); ok {
-			prof.Token = v
+		if p.Token != nil {
+			prof.Token = *p.Token
 		}
-		if v, ok := fields["base_url"].(string); ok {
-			prof.BaseURL = v
+		if p.BaseURL != nil {
+			prof.BaseURL = *p.BaseURL
 		}
-		if v, ok := fields["timeout"]; ok {
-			if d, dok := coerceDuration(v); dok {
+		if p.Timeout != nil {
+			if d, ok := coerceDuration(p.Timeout); ok {
 				prof.Timeout = d
 			}
 		}
-		if v, ok := fields["read_only"].(bool); ok {
-			prof.ReadOnly = v
+		if p.ReadOnly != nil {
+			prof.ReadOnly = *p.ReadOnly
 		}
 	}
 }
@@ -174,7 +186,7 @@ func coerceDuration(v any) (time.Duration, bool) {
 		if d, err := time.ParseDuration(t); err == nil {
 			return d, true
 		}
-		if n, err := parseInt(t); err == nil {
+		if n, err := strconv.ParseInt(t, 10, 64); err == nil {
 			return time.Duration(n), true
 		}
 	case int:

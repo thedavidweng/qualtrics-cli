@@ -147,3 +147,55 @@ func TestMissingConfigFileIsTolerated(t *testing.T) {
 		t.Fatalf("profile = %q, want default", cfg.ProfileName)
 	}
 }
+
+func TestOmittedProfileFieldsKeepDefaults(t *testing.T) {
+	path := writeConfig(t, `
+profiles:
+  default:
+    datacenter: fra1
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Active.AuthMethod != "token" {
+		t.Fatalf("auth method = %q, want token", cfg.Active.AuthMethod)
+	}
+	if cfg.Active.Timeout != 30*time.Second {
+		t.Fatalf("timeout = %v, want 30s", cfg.Active.Timeout)
+	}
+}
+
+func TestNumericTimeouts(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{name: "integer", value: "1500", want: 1500},
+		{name: "numeric string", value: `"2500"`, want: 2500},
+		{name: "duration string", value: `"2s"`, want: 2 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, "profiles:\n  default:\n    timeout: "+tt.value+"\n")
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Active.Timeout != tt.want {
+				t.Fatalf("timeout = %v, want %v", cfg.Active.Timeout, tt.want)
+			}
+		})
+	}
+}
+
+func TestMalformedProfileShapeErrors(t *testing.T) {
+	path := writeConfig(t, `
+profiles:
+  default: invalid
+`)
+	if _, err := Load(path); err == nil {
+		t.Fatal("expected typed config error")
+	}
+}

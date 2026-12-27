@@ -1,17 +1,6 @@
 package config
 
-import (
-	"os"
-	"strconv"
-)
-
-func parseInt(s string) (int64, error) {
-	return strconv.ParseInt(s, 10, 64)
-}
-
-func yamlUnmarshal(data []byte, v any) error {
-	return yamlUnmarshalImpl(data, v)
-}
+import "os"
 
 func ResolveSecret(value string) string {
 	const prefix = "env:"
