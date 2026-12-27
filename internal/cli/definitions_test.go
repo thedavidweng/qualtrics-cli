@@ -51,7 +51,7 @@ func TestWriteJSONAtomicPreservesReadOnlyTarget(t *testing.T) {
 	}
 }
 
-func TestWriteJSONAtomicPreservesTargetMode(t *testing.T) {
+func TestWriteJSONAtomicKeepsRestrictiveMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permission bits are not enforced consistently on Windows")
 	}
@@ -70,8 +70,8 @@ func TestWriteJSONAtomicPreservesTargetMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o640 {
-		t.Fatalf("mode = %o, want 640", got)
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("mode = %o, want 600", got)
 	}
 }
 
