@@ -16,10 +16,6 @@ type Survey struct {
 	LastAccessed string `json:"LastAccessed"`
 }
 
-type SurveyList struct {
-	Elements []Survey `json:"elements"`
-}
-
 func (c *Client) ListSurveys(ctx context.Context, opts ListOptions) (Page[Survey], error) {
 	return listPage[Survey](ctx, c, pathWithQuery("/surveys", opts), opts)
 }

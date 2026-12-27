@@ -129,6 +129,7 @@ func (c *Client) GetImport(ctx context.Context, progressID string) (ImportStatus
 
 func (c *Client) UploadImportFromReader(ctx context.Context, progressID string, r io.Reader, filename string) error {
 	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
 	w := multipart.NewWriter(pw)
 	go func() {
 		part, err := w.CreateFormFile("file", filename)
@@ -146,9 +147,7 @@ func (c *Client) UploadImportFromReader(ctx context.Context, progressID string, 
 	if err != nil {
 		return errors.New(errors.InternalError, "failed to build request", errors.CatInternal, false, err)
 	}
-	req.Header.Set("X-API-TOKEN", c.Token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.UserAgent)
+	c.setAuthHeaders(req)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 
 	resp, err := c.HTTP.Do(req)
