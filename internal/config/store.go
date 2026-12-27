@@ -12,6 +12,10 @@ type Store struct {
 	Path string
 }
 
+type storedProfiles struct {
+	Profiles map[string]any `yaml:"profiles"`
+}
+
 func NewStore(path string) *Store {
 	if path == "" {
 		path = DefaultConfigPath()
@@ -31,7 +35,23 @@ func (s *Store) readRaw() (map[string]any, error) {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
+	normalizeStoredProfiles(data, raw)
 	return raw, nil
+}
+
+func normalizeStoredProfiles(data []byte, raw map[string]any) {
+	existing, ok := raw["profiles"]
+	if !ok {
+		return
+	}
+	if _, ok := existing.(map[string]any); ok {
+		return
+	}
+	var stored storedProfiles
+	if err := yaml.Unmarshal(data, &stored); err != nil || stored.Profiles == nil {
+		return
+	}
+	raw["profiles"] = stored.Profiles
 }
 
 func (s *Store) writeRaw(raw map[string]any) error {

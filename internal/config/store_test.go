@@ -99,3 +99,41 @@ func TestStoreConcurrentWritesStayAtomic(t *testing.T) {
 		}
 	}
 }
+
+func TestStorePreservesNumericAndTextProfiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	initial := `default_profile: "123"
+profiles:
+  123:
+    datacenter: pdx1
+    token: tok_numeric
+  work:
+    token: tok_work
+`
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(path)
+
+	if err := store.SetProfileField("123", "token", "tok_new"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ProfileName != "123" {
+		t.Fatalf("profile = %q, want 123", cfg.ProfileName)
+	}
+	if cfg.Active.Token != "tok_new" {
+		t.Fatalf("numeric profile token = %q, want tok_new", cfg.Active.Token)
+	}
+	if cfg.Active.Datacenter != "pdx1" {
+		t.Fatalf("numeric profile datacenter = %q, want pdx1", cfg.Active.Datacenter)
+	}
+	work := cfg.Profiles["work"]
+	if work == nil || work.Token != "tok_work" {
+		t.Fatalf("work profile token = %v, want tok_work preserved", work)
+	}
+}
