@@ -32,6 +32,22 @@ func encodeJSON(w io.Writer, v any) (int64, error) {
 	return counter.n, err
 }
 
+// prepareTargetOverwrite keeps atomic rename close to direct-write behavior.
+func prepareTargetOverwrite(tmpPath, path string) error {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(tmpPath, info.Mode().Perm())
+}
+
 func writeJSONAtomic(path string, v any) (int64, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -46,6 +62,10 @@ func writeJSONAtomic(path string, v any) (int64, error) {
 			return 0, writeErr
 		}
 		return 0, closeErr
+	}
+	if err := prepareTargetOverwrite(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
