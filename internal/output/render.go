@@ -1,13 +1,21 @@
 package output
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"sync"
 )
 
 const SchemaVersion = "2026-09-20"
+
+var writerPool = sync.Pool{
+	New: func() any {
+		return bufio.NewWriterSize(io.Discard, 32*1024)
+	},
+}
 
 type Renderer struct {
 	Stdout io.Writer
@@ -33,28 +41,30 @@ func NewRenderer(stdout, stderr io.Writer, jsonMode, pretty bool) *Renderer {
 
 func (r *Renderer) RenderSuccess(env *Envelope) {
 	if r.JSON {
-		fmt.Fprintln(r.Stdout, r.marshal(env))
+		r.encodeTo(r.Stdout, env)
 	}
 }
 
 func (r *Renderer) RenderError(env *ErrorEnvelope) {
 	if r.JSON {
-		fmt.Fprintln(r.Stdout, r.marshal(env))
+		r.encodeTo(r.Stdout, env)
 		return
 	}
 	fmt.Fprintf(r.Stderr, "Error: %s\n", env.Error.Message)
 }
 
-func (r *Renderer) PrintDiagnostic(msg string) {
-	fmt.Fprintln(r.Stderr, msg)
-}
-
-func (r *Renderer) marshal(v any) string {
-	var data []byte
-	if r.Pretty {
-		data, _ = json.MarshalIndent(v, "", "  ")
-	} else {
-		data, _ = json.Marshal(v)
+func (r *Renderer) encodeTo(w io.Writer, v any) {
+	bw, ok := writerPool.Get().(*bufio.Writer)
+	if !ok {
+		bw = bufio.NewWriterSize(io.Discard, 32*1024)
 	}
-	return string(data)
+	bw.Reset(w)
+	enc := json.NewEncoder(bw)
+	if r.Pretty {
+		enc.SetIndent("", "  ")
+	}
+	_ = enc.Encode(v)
+	_ = bw.Flush()
+	bw.Reset(io.Discard)
+	writerPool.Put(bw)
 }

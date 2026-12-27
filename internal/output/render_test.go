@@ -2,6 +2,9 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +94,23 @@ func TestRenderSuccessTextWritesNothing(t *testing.T) {
 
 	if stdout.Len() != 0 || stderr.Len() != 0 {
 		t.Fatalf("output = stdout %q stderr %q, want both empty", stdout.String(), stderr.String())
+	}
+}
+
+func TestRenderSuccessLargePayloadExactOutput(t *testing.T) {
+	var stdout bytes.Buffer
+	r := NewRenderer(&stdout, io.Discard, true, false)
+	env := NewEnvelope("responses.export.download", "default", SchemaVersion, "req-large", map[string]any{
+		"body": strings.Repeat("x", 40*1024),
+	}, 0)
+
+	r.RenderSuccess(env)
+
+	encoded, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), string(encoded)+"\n"; got != want {
+		t.Fatalf("stdout length = %d, want %d", len(got), len(want))
 	}
 }
