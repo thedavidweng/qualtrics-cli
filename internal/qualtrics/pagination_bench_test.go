@@ -7,6 +7,19 @@ import (
 	"time"
 )
 
+func BenchmarkPathWithQuery(b *testing.B) {
+	opts := ListOptions{Offset: 123456, Limit: 100}
+	var sink string
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink = pathWithQuery("/directories/d/mailinglists/ml/contacts", opts)
+	}
+	if sink == "" {
+		b.Fatal("empty path")
+	}
+}
+
 // BenchmarkCollectAllOffsetLatency measures end-to-end latency of walking 64
 // numeric-offset pages when each page fetch takes 25ms.
 func BenchmarkCollectAllOffsetLatency(b *testing.B) {

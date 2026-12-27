@@ -2,7 +2,9 @@ package qualtrics
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -40,6 +42,59 @@ func TestDoUnwrapsResult(t *testing.T) {
 	}
 	if len(out.Elements) != 1 || out.Elements[0].SurveyID != "SV_1" {
 		t.Fatalf("unexpected payload: %+v", out)
+	}
+}
+
+func TestDoSendsRawMessageUnchanged(t *testing.T) {
+	payload := json.RawMessage(` { "SurveyName" : "kept exactly" } `)
+	client := newTestClient(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if string(body) != string(payload) {
+			t.Errorf("body = %q, want %q", body, payload)
+		}
+		return testutil.JSONResponse(200, `{"result":{"ok":true}}`), nil
+	})
+
+	var out map[string]bool
+	if err := client.Do(context.Background(), "POST", "/survey-definitions", payload, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out["ok"] {
+		t.Fatalf("payload = %+v", out)
+	}
+}
+
+func TestDoRejectsInvalidRawMessage(t *testing.T) {
+	client := newTestClient(func(r *http.Request) (*http.Response, error) {
+		t.Fatal("request should not be sent")
+		return nil, nil
+	})
+	var out any
+	if err := client.Do(context.Background(), "POST", "/survey-definitions", json.RawMessage(`{"broken"`), &out); err == nil {
+		t.Fatal("expected encode error")
+	}
+}
+
+func TestScanStringEndEscapedQuotes(t *testing.T) {
+	cases := []struct {
+		input string
+		want  int
+	}{
+		{`"abc" `, 5},
+		{`"a\"b" `, 6},
+		{`"a\\" `, 5},
+	}
+	for _, tc := range cases {
+		got, err := scanStringEnd([]byte(tc.input), 0)
+		if err != nil {
+			t.Fatalf("scanStringEnd(%q): %v", tc.input, err)
+		}
+		if got != tc.want {
+			t.Errorf("scanStringEnd(%q) = %d, want %d", tc.input, got, tc.want)
+		}
 	}
 }
 

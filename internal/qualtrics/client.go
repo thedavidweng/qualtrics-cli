@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,9 +19,10 @@ import (
 )
 
 const (
-	maxRetries      = 3
-	maxRetryWait    = 10 * time.Second
-	maxResponseBody = 10 << 20
+	maxRetries       = 3
+	maxRetryWait     = 10 * time.Second
+	maxResponseBody  = 10 << 20
+	maxPooledBodyBuf = 256 << 10
 )
 
 type Client struct {
@@ -28,6 +30,9 @@ type Client struct {
 	Token     string
 	UserAgent string
 	HTTP      *http.Client
+
+	baseURL  string
+	basePath string
 }
 
 func NewClient(baseURL, token string, timeout time.Duration) *Client {
@@ -35,8 +40,9 @@ func NewClient(baseURL, token string, timeout time.Duration) *Client {
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 8,
 	}
+	trimmed := strings.TrimRight(baseURL, "/")
 	return &Client{
-		BaseURL:   strings.TrimRight(baseURL, "/"),
+		BaseURL:   trimmed,
 		Token:     token,
 		UserAgent: "qualtrics-cli/" + version.GetVersion(),
 		HTTP: &http.Client{
@@ -46,10 +52,25 @@ func NewClient(baseURL, token string, timeout time.Duration) *Client {
 				return http.ErrUseLastResponse
 			},
 		},
+		baseURL:  trimmed,
+		basePath: parseBasePath(trimmed),
 	}
 }
 
-func (c *Client) TokenValue() string { return c.Token }
+func parseBasePath(rawurl string) string {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return ""
+	}
+	return u.EscapedPath()
+}
+
+func (c *Client) escapedBasePath() string {
+	if c.baseURL == c.BaseURL {
+		return c.basePath
+	}
+	return parseBasePath(c.BaseURL)
+}
 
 type apiErrorPayload struct {
 	Meta struct {
@@ -67,10 +88,21 @@ type apiErrorPayload struct {
 func (c *Client) Do(ctx context.Context, method, path string, body, result any) error {
 	var payload []byte
 	if body != nil {
-		var err error
-		payload, err = json.Marshal(body)
-		if err != nil {
-			return errors.New(errors.InternalError, "failed to encode request body", errors.CatInternal, false, err)
+		if raw, ok := body.(json.RawMessage); ok {
+			switch {
+			case raw == nil:
+				payload = []byte("null")
+			case !json.Valid(raw):
+				return errors.New(errors.InternalError, "failed to encode request body", errors.CatInternal, false, fmt.Errorf("invalid JSON raw message"))
+			default:
+				payload = raw
+			}
+		} else {
+			var err error
+			payload, err = json.Marshal(body)
+			if err != nil {
+				return errors.New(errors.InternalError, "failed to encode request body", errors.CatInternal, false, err)
+			}
 		}
 	}
 
@@ -168,22 +200,26 @@ func (c *Client) doWithRetry(ctx context.Context, attempts int, build func() (*h
 }
 
 func (c *Client) newRequest(ctx context.Context, method, path string, payload []byte) (*http.Request, error) {
-	url := c.BaseURL + path
+	requestURL := c.BaseURL + path
 	var reader io.Reader
 	if payload != nil {
 		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, reader)
+	req, err := http.NewRequestWithContext(ctx, method, requestURL, reader)
 	if err != nil {
 		return nil, errors.New(errors.InternalError, "failed to build request", errors.CatInternal, false, err)
 	}
-	req.Header.Set("X-API-TOKEN", c.Token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.UserAgent)
+	c.setAuthHeaders(req)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return req, nil
+}
+
+func (c *Client) setAuthHeaders(req *http.Request) {
+	req.Header.Set("X-API-TOKEN", c.Token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.UserAgent)
 }
 
 // decodeSuccess reads the response body once (capped at exactly
@@ -200,9 +236,23 @@ func getBodyBuf() *bytes.Buffer {
 }
 
 func decodeSuccess(resp *http.Response, result any) error {
+	if result == nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBody+1))
+		if err != nil {
+			return errors.New(errors.NetworkUnreachable, "failed to read response", errors.CatNetwork, true, err)
+		}
+		if n > maxResponseBody {
+			return errors.New(errors.APISchemaChanged, "Qualtrics response exceeded the 10 MiB cap", errors.CatAPI, false, nil)
+		}
+		return nil
+	}
 	buf := getBodyBuf()
 	buf.Reset()
-	defer bodyBufPool.Put(buf)
+	defer func() {
+		if buf.Cap() <= maxPooledBodyBuf {
+			bodyBufPool.Put(buf)
+		}
+	}()
 	if resp.ContentLength > 0 && resp.ContentLength <= maxResponseBody {
 		buf.Grow(int(resp.ContentLength) + 1)
 	}
@@ -213,7 +263,7 @@ func decodeSuccess(resp *http.Response, result any) error {
 	if len(raw) > maxResponseBody {
 		return errors.New(errors.APISchemaChanged, "Qualtrics response exceeded the 10 MiB cap", errors.CatAPI, false, nil)
 	}
-	if result == nil || len(raw) == 0 {
+	if len(raw) == 0 {
 		return nil
 	}
 	start, end, found, err := scanResultSpan(raw)
@@ -243,16 +293,21 @@ func skipWS(b []byte, i int) int {
 // scanStringEnd returns the index just past a JSON string starting at b[i]
 // (which must be the opening quote), honoring escapes.
 func scanStringEnd(b []byte, i int) (int, error) {
-	i++
-	for i < len(b) {
-		switch b[i] {
-		case '\\':
-			i += 2
-		case '"':
-			return i + 1, nil
-		default:
-			i++
+	j := i + 1
+	for j <= len(b) {
+		k := bytes.IndexByte(b[j:], '"')
+		if k < 0 {
+			break
 		}
+		p := j + k
+		backslashes := 0
+		for p-1-backslashes > i && b[p-1-backslashes] == '\\' {
+			backslashes++
+		}
+		if backslashes%2 == 0 {
+			return p + 1, nil
+		}
+		j = p + 1
 	}
 	return 0, fmt.Errorf("unterminated string")
 }

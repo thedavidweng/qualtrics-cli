@@ -3,6 +3,7 @@ package qualtrics
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 )
 
 type BlockElement struct {
@@ -89,21 +90,32 @@ type Question struct {
 }
 
 func decodeQuestions(raw json.RawMessage) ([]Question, error) {
-	var list []Question
-	if err := json.Unmarshal(raw, &list); err == nil {
-		return list, nil
+	i := 0
+	for i < len(raw) && isJSONSpace(raw[i]) {
+		i++
 	}
-	var byID map[string]Question
-	if err := json.Unmarshal(raw, &byID); err == nil {
-		out := make([]Question, 0, len(byID))
-		for id := range byID {
-			q := byID[id]
-			if q.QuestionID == "" {
-				q.QuestionID = id
-			}
-			out = append(out, q)
+	if i >= len(raw) {
+		return nil, nil
+	}
+	switch raw[i] {
+	case '[':
+		var list []Question
+		if err := json.Unmarshal(raw, &list); err == nil {
+			return list, nil
 		}
-		return out, nil
+	case '{':
+		var byID map[string]Question
+		if err := json.Unmarshal(raw, &byID); err == nil {
+			out := make([]Question, 0, len(byID))
+			for id := range byID {
+				q := byID[id]
+				if q.QuestionID == "" {
+					q.QuestionID = id
+				}
+				out = append(out, q)
+			}
+			return out, nil
+		}
 	}
 	return nil, nil
 }
@@ -127,7 +139,7 @@ func (c *Client) GetQuestion(ctx context.Context, surveyID, questionID string) (
 func (c *Client) CreateQuestion(ctx context.Context, surveyID, blockID string, payload json.RawMessage) (Question, error) {
 	path := "/survey-definitions/" + surveyID + "/questions"
 	if blockID != "" {
-		path += "?blockId=" + blockID
+		path += "?blockId=" + url.QueryEscape(blockID)
 	}
 	var out Question
 	if err := c.post(ctx, path, payload, &out); err != nil {

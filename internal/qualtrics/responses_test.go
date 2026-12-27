@@ -6,7 +6,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/thedavidweng/qualtrics-cli/internal/testutil"
 )
@@ -80,6 +83,27 @@ func TestUploadImportSendsMultipartFile(t *testing.T) {
 	}
 	if string(gotContent) != "ResponseId,Q1\nR_1,2\n" {
 		t.Fatalf("content = %q", gotContent)
+	}
+}
+
+func TestUploadImportFromReaderRequestBuildFailureClosesPipe(t *testing.T) {
+	client := NewClient("http://[::1", "tok", time.Second)
+	before := runtime.NumGoroutine()
+	for i := 0; i < 20; i++ {
+		err := client.UploadImportFromReader(context.Background(), "ES_abc", strings.NewReader("ResponseId,Q1\n"), "responses.csv")
+		if err == nil {
+			t.Fatal("expected request build error")
+		}
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if runtime.NumGoroutine() <= before+1 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+1 {
+		t.Fatalf("writer goroutines leaked: before=%d after=%d", before, after)
 	}
 }
 

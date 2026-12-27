@@ -130,6 +130,27 @@ func TestMalformedCursorStops(t *testing.T) {
 	}
 }
 
+func TestPathWithQueryFormatsOffsetAndLimit(t *testing.T) {
+	if got := pathWithQuery("/surveys", ListOptions{Offset: 20, Limit: 100}); got != "/surveys?limit=100&offset=20" {
+		t.Fatalf("pathWithQuery both = %q", got)
+	}
+	if got := pathWithQuery("/surveys", ListOptions{Offset: 20}); got != "/surveys?offset=20" {
+		t.Fatalf("pathWithQuery offset = %q", got)
+	}
+	if got := pathWithQuery("/surveys", ListOptions{Limit: 100}); got != "/surveys?limit=100" {
+		t.Fatalf("pathWithQuery limit = %q", got)
+	}
+}
+
+func TestInterpretNextPageFallsBackWhenBaseURLMutated(t *testing.T) {
+	client := NewClient("https://pdx1.qualtrics.com/API/v3", "tok", time.Second)
+	client.BaseURL = "https://pdx1.qualtrics.com/API/v4"
+	follow, numeric, offset := interpretNextPage(client, "https://pdx1.qualtrics.com/API/v4/surveys?offset=20")
+	if follow != "/surveys?offset=20" || !numeric || offset != 20 {
+		t.Fatalf("follow=%q numeric=%v offset=%d", follow, numeric, offset)
+	}
+}
+
 func TestParallelCollectPreservesOrder(t *testing.T) {
 	const (
 		pages    = 23

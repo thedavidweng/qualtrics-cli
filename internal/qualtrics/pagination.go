@@ -3,6 +3,7 @@ package qualtrics
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,12 +33,32 @@ func (o ListOptions) Query() url.Values {
 	return q
 }
 
+func appendQueryInt(sb *strings.Builder, sep byte, name string, value int) {
+	sb.WriteByte(sep)
+	sb.WriteString(name)
+	sb.WriteByte('=')
+	var digits [20]byte
+	sb.Write(strconv.AppendInt(digits[:0], int64(value), 10))
+}
+
 func pathWithQuery(path string, opts ListOptions) string {
-	q := opts.Query()
-	if len(q) == 0 {
+	if opts.Offset <= 0 && opts.Limit <= 0 {
 		return path
 	}
-	return path + "?" + q.Encode()
+	var sb strings.Builder
+	sb.Grow(len(path) + 64)
+	sb.WriteString(path)
+	if opts.Limit > 0 {
+		appendQueryInt(&sb, '?', "limit", opts.Limit)
+	}
+	if opts.Offset > 0 {
+		sep := byte('?')
+		if opts.Limit > 0 {
+			sep = '&'
+		}
+		appendQueryInt(&sb, sep, "offset", opts.Offset)
+	}
+	return sb.String()
 }
 
 type Page[T any] struct {
@@ -119,26 +140,32 @@ func collectSequential[T any](ctx context.Context, fetch PageFetcher[T], pageSiz
 }
 
 func collectParallel[T any](ctx context.Context, fetch PageFetcher[T], pageSize int, first Page[T], stride int) ([]T, error) {
-	all := append([]T{}, first.Items...)
+	all := slices.Grow([]T{}, len(first.Items))
+	all = append(all, first.Items...)
 	offset := first.NextOffset
 	for {
-		offsets := make([]int, 0, maxParallelPages)
-		for i := 0; i < maxParallelPages; i++ {
-			offsets = append(offsets, offset+i*stride)
+		var offsets [maxParallelPages]int
+		for i := range offsets {
+			offsets[i] = offset + i*stride
 		}
-		pages, err := fetchWave(ctx, fetch, offsets, pageSize)
+		pages, err := fetchWave(ctx, fetch, offsets[:], pageSize)
 		if err != nil {
 			return nil, err
 		}
 		done := false
-		for _, page := range pages {
-			if done {
-				break
-			}
-			all = append(all, page.Items...)
+		waveItems := 0
+		pageCount := 0
+		for i, page := range pages {
+			waveItems += len(page.Items)
+			pageCount = i + 1
 			if !page.HasMore {
 				done = true
+				break
 			}
+		}
+		all = slices.Grow(all, waveItems)
+		for _, page := range pages[:pageCount] {
+			all = append(all, page.Items...)
 		}
 		if done {
 			return all, nil
@@ -240,8 +267,8 @@ func interpretNextPage(c *Client, nextPage string) (follow string, numeric bool,
 		return "", false, 0
 	}
 	path := u.EscapedPath()
-	if base, err := url.Parse(c.BaseURL); err == nil && base.Path != "" && base.Path != "/" {
-		trimmed, found := strings.CutPrefix(path, base.EscapedPath())
+	if basePath := c.escapedBasePath(); basePath != "" && basePath != "/" {
+		trimmed, found := strings.CutPrefix(path, basePath)
 		if !found {
 			return "", false, 0
 		}
