@@ -35,7 +35,6 @@ const (
 	flagBool
 	flagDur
 	flagStrArr
-	flagInt
 )
 
 type flagSpec struct {
@@ -46,7 +45,6 @@ type flagSpec struct {
 	DefStr    string
 	DefBool   bool
 	DefDur    time.Duration
-	DefInt    int
 }
 
 func strFlag(name, shorthand, usage, def string) flagSpec {
@@ -75,27 +73,19 @@ type flagValues struct {
 	bools map[string]*bool
 	durs  map[string]*time.Duration
 	arrs  map[string]*[]string
-	ints  map[string]*int
 }
 
 func (fv *flagValues) Str(name string) string        { return *fv.strs[name] }
 func (fv *flagValues) Bool(name string) bool         { return *fv.bools[name] }
 func (fv *flagValues) Dur(name string) time.Duration { return *fv.durs[name] }
 func (fv *flagValues) StrArr(name string) []string   { return *fv.arrs[name] }
-func (fv *flagValues) Int(name string) int           { return *fv.ints[name] }
 
 func exactArgs(n int) cobra.PositionalArgs { return cobra.ExactArgs(n) }
 
 // build materializes a spec into a cobra command, allocating fresh flag
 // cells for this instance and recursively attaching subcommands.
 func (s *commandSpec) build() *cobra.Command {
-	fv := &flagValues{
-		strs:  map[string]*string{},
-		bools: map[string]*bool{},
-		durs:  map[string]*time.Duration{},
-		arrs:  map[string]*[]string{},
-		ints:  map[string]*int{},
-	}
+	fv := &flagValues{}
 	cmd := &cobra.Command{
 		Use:   s.Use,
 		Short: s.Short,
@@ -105,6 +95,9 @@ func (s *commandSpec) build() *cobra.Command {
 	for _, f := range s.Flags {
 		switch f.Kind {
 		case flagStr:
+			if fv.strs == nil {
+				fv.strs = make(map[string]*string, len(s.Flags))
+			}
 			v := new(string)
 			*v = f.DefStr
 			fv.strs[f.Name] = v
@@ -114,21 +107,26 @@ func (s *commandSpec) build() *cobra.Command {
 				cmd.Flags().StringVar(v, f.Name, f.DefStr, f.Usage)
 			}
 		case flagBool:
+			if fv.bools == nil {
+				fv.bools = make(map[string]*bool, len(s.Flags))
+			}
 			v := new(bool)
 			fv.bools[f.Name] = v
 			cmd.Flags().BoolVar(v, f.Name, f.DefBool, f.Usage)
 		case flagDur:
+			if fv.durs == nil {
+				fv.durs = make(map[string]*time.Duration, len(s.Flags))
+			}
 			v := new(time.Duration)
 			fv.durs[f.Name] = v
 			cmd.Flags().DurationVar(v, f.Name, f.DefDur, f.Usage)
 		case flagStrArr:
+			if fv.arrs == nil {
+				fv.arrs = make(map[string]*[]string, len(s.Flags))
+			}
 			v := new([]string)
 			fv.arrs[f.Name] = v
 			cmd.Flags().StringArrayVar(v, f.Name, nil, f.Usage)
-		case flagInt:
-			v := new(int)
-			fv.ints[f.Name] = v
-			cmd.Flags().IntVar(v, f.Name, f.DefInt, f.Usage)
 		}
 	}
 	if s.ListFlags {

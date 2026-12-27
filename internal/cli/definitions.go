@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
+	"github.com/thedavidweng/qualtrics-cli/internal/errors"
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 )
 
@@ -15,13 +19,72 @@ var definitionsCmd = &cobra.Command{
 	Short: "Read and edit survey definitions",
 }
 
-func printJSON(v any) {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		fmt.Println(v)
-		return
+func encodeJSON(w io.Writer, v any) (int64, error) {
+	counter := &countingWriter{w: w}
+	bw := acquireBufferedWriter(counter)
+	enc := json.NewEncoder(bw)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(v)
+	if err == nil {
+		err = bw.Flush()
 	}
-	fmt.Println(string(data))
+	releaseBufferedWriter(bw)
+	return counter.n, err
+}
+
+// checkTargetWritable keeps atomic rename from replacing files direct writes cannot open.
+func checkTargetWritable(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func writeJSONAtomic(path string, v any) (int64, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return 0, err
+	}
+	tmpPath := tmp.Name()
+	n, writeErr := encodeJSON(tmp, v)
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		if writeErr != nil {
+			return 0, writeErr
+		}
+		return 0, closeErr
+	}
+	if err := checkTargetWritable(path); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	return n, nil
+}
+
+func writeJSON(path string, v any) (int64, error) {
+	if path == "" || path == "-" {
+		if jsonMode {
+			return 0, errors.New(errors.InvalidArguments, "cannot stream file bytes to stdout in --json mode; use -o <file>", errors.CatValidation, false, nil)
+		}
+		return encodeJSON(os.Stdout, v)
+	}
+	return writeJSONAtomic(path, v)
+}
+
+func printJSON(v any) {
+	if _, err := encodeJSON(os.Stdout, v); err != nil {
+		fmt.Println(v)
+	}
 }
 
 func init() {
@@ -62,15 +125,15 @@ func init() {
 						if err != nil {
 							return nil, err
 						}
-						data, err := json.MarshalIndent(def, "", "  ")
+						n, err := writeJSON(outPath, def)
 						if err != nil {
 							return nil, err
 						}
 						return map[string]any{
 							"survey_id": args[0],
-							"bytes":     len(data),
+							"bytes":     n,
 							"path":      outPath,
-						}, writeFile(outPath, data)
+						}, nil
 					},
 					func(data any) {
 						if fullOutput {

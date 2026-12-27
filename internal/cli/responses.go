@@ -2,11 +2,13 @@ package cli
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,36 @@ import (
 	"github.com/thedavidweng/qualtrics-cli/internal/qualtrics"
 	"github.com/thedavidweng/qualtrics-cli/internal/safety"
 )
+
+const ioBufferSize = 64 << 10
+
+var (
+	bufferedWriterPool = sync.Pool{New: func() any { return bufio.NewWriterSize(io.Discard, ioBufferSize) }}
+	zipCopyBufferPool  = sync.Pool{New: func() any { return new([ioBufferSize]byte) }}
+)
+
+func acquireBufferedWriter(w io.Writer) *bufio.Writer {
+	bw, ok := bufferedWriterPool.Get().(*bufio.Writer)
+	if !ok {
+		bw = bufio.NewWriterSize(io.Discard, ioBufferSize)
+	}
+	bw.Reset(w)
+	return bw
+}
+
+func releaseBufferedWriter(bw *bufio.Writer) {
+	bw.Reset(io.Discard)
+	bufferedWriterPool.Put(bw)
+}
+
+// copyWriter hides *os.File ReadFrom so io.CopyBuffer uses the pooled buffer.
+type copyWriter struct {
+	w io.Writer
+}
+
+func (w copyWriter) Write(p []byte) (int, error) {
+	return w.w.Write(p)
+}
 
 var responsesCmd = &cobra.Command{
 	Use:   "responses",
@@ -165,7 +197,12 @@ func downloadExportToTemp(ctx context.Context, client *qualtrics.Client, progres
 	}
 	tmpPath = tmp.Name()
 	counter := &countingWriter{w: tmp}
-	filename, err = client.DownloadExportToWriter(ctx, progressID, counter)
+	writer := acquireBufferedWriter(counter)
+	filename, err = client.DownloadExportToWriter(ctx, progressID, writer)
+	if err == nil {
+		err = writer.Flush()
+	}
+	releaseBufferedWriter(writer)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -409,33 +446,66 @@ func extractZip(path string) error {
 		f      *zip.File
 		target string
 	}
-	var files []fileEntry
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	seenDirs := map[string]struct{}{dir: {}}
+	rememberDir := func(path string) {
+		for path != dir {
+			if _, ok := seenDirs[path]; ok {
+				return
+			}
+			seenDirs[path] = struct{}{}
+			parent := filepath.Dir(path)
+			if parent == path {
+				return
+			}
+			path = parent
+		}
+	}
+	mkdir := func(path string) error {
+		if _, ok := seenDirs[path]; ok {
+			return nil
+		}
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			return err
+		}
+		rememberDir(path)
+		return nil
+	}
+
+	files := make([]fileEntry, 0, len(reader.File))
 	for _, f := range reader.File {
 		target := filepath.Join(dir, f.Name)
 		if !strings.HasPrefix(target, filepath.Clean(dir)+string(filepath.Separator)) {
 			return fmt.Errorf("zip entry escapes output dir: %s", f.Name)
 		}
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0o700); err != nil {
+			if err := mkdir(target); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		if err := mkdir(filepath.Dir(target)); err != nil {
 			return err
 		}
 		files = append(files, fileEntry{f, target})
 	}
 
-	const workers = 4
+	if len(files) <= 1 {
+		for _, fe := range files {
+			if err := extractZipEntry(fe.f, fe.target); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	workers := min(max(runtime.GOMAXPROCS(0), 1), len(files), 8)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
 	jobs := make(chan fileEntry)
-	for w := 0; w < workers; w++ {
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -472,7 +542,12 @@ func extractZipEntry(f *zip.File, target string) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	_, copyErr := io.Copy(tmp, rc)
+	buf, ok := zipCopyBufferPool.Get().(*[ioBufferSize]byte)
+	if !ok {
+		buf = new([ioBufferSize]byte)
+	}
+	_, copyErr := io.CopyBuffer(copyWriter{tmp}, rc, buf[:])
+	zipCopyBufferPool.Put(buf)
 	closeErr := tmp.Close()
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(tmpPath)
